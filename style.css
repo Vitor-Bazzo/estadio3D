@@ -16,6 +16,7 @@
   --radius: 14px;
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
+h1, h2, h3, .pre-title { font-family: "Space Grotesk", "Inter", system-ui, sans-serif; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
   background: radial-gradient(ellipse at top, #13213f 0%, var(--bg) 55%) fixed;
@@ -282,3 +283,97 @@ body.xray-on #stadiumSvg .sector-shape { fill-opacity: .35; stroke: var(--availa
 }
 .xray-slider { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .xray-slider input[type="range"] { accent-color: var(--available); width: 150px; cursor: pointer; }
+
+/* ---------- Estética Resn / Awwwards: Preloader, Cursor, Brilho Reativo, Story & Comparador ---------- */
+.preloader {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: radial-gradient(circle at center, #0d1c36 0%, #030712 80%);
+  transition: clip-path .75s cubic-bezier(0.77, 0, 0.175, 1), opacity .6s ease;
+  clip-path: inset(0 0 0 0);
+}
+.preloader.done { clip-path: inset(0 0 100% 0); opacity: 0; pointer-events: none; }
+.pre-inner { text-align: center; width: min(360px, 86vw); }
+.pre-logo {
+  width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 16px; display: grid; place-items: center;
+  font-size: 24px; font-weight: 800; color: #04121f;
+  background: linear-gradient(135deg, var(--grass), var(--available));
+  box-shadow: 0 0 36px rgba(34, 211, 238, .35);
+}
+.pre-title { font-size: 26px; font-weight: 700; letter-spacing: 5px; }
+.pre-sub { font-size: 11px; color: var(--muted); letter-spacing: 2px; margin: 6px 0 18px; }
+.pre-bar { height: 3px; border-radius: 99px; background: rgba(255,255,255,.1); overflow: hidden; }
+.pre-bar > span {
+  display: block; height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--grass), var(--available), var(--selected));
+  transition: width .35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Cursor Magnético */
+.custom-cursor {
+  position: fixed; top: 0; left: 0; width: 28px; height: 28px; border-radius: 50%;
+  border: 1.5px solid rgba(34, 211, 238, .75); pointer-events: none; z-index: 90;
+  transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
+  transition: width .22s cubic-bezier(0.22, 1, 0.36, 1), height .22s cubic-bezier(0.22, 1, 0.36, 1),
+    background .2s, border-color .2s;
+  display: grid; place-items: center; backdrop-filter: invert(0);
+}
+.custom-cursor::after {
+  content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--available);
+}
+.custom-cursor.active {
+  width: 44px; height: 44px; border-color: var(--selected); background: rgba(245, 158, 11, .12);
+}
+.custom-cursor.has-label {
+  width: auto; min-width: 68px; height: 28px; padding: 0 10px; border-radius: 999px;
+  background: rgba(11, 17, 32, .88); border-color: var(--available);
+}
+.custom-cursor.has-label::after { display: none; }
+#cursorLabel { font-size: 10px; font-weight: 800; letter-spacing: 1px; color: var(--available); white-space: nowrap; }
+@media (pointer: coarse) { .custom-cursor { display: none !important; } }
+
+/* Brilho Reativo ao Mouse nos Cards */
+.card, .sector-card { position: relative; overflow: hidden; }
+.sector-card::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(34, 211, 238, .16), transparent 65%);
+}
+.sector-card:hover::before { opacity: 1; }
+
+/* Reveal cinematográfico da view */
+.view:not(.hidden) { animation: viewReveal .45s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes viewReveal {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Scrollytelling Overlay */
+.story-overlay {
+  position: absolute; top: 54px; left: 14px; z-index: 7; width: min(320px, calc(100% - 28px));
+  padding: 14px 16px; border-radius: 14px; background: rgba(7, 12, 24, .86);
+  backdrop-filter: blur(14px); border: 1px solid rgba(34, 211, 238, .35);
+  box-shadow: 0 18px 40px rgba(0,0,0,.55);
+  animation: viewReveal .35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.story-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.story-overlay h3 { font-size: 16px; margin-bottom: 6px; color: #f8fafc; }
+.story-overlay p { font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 12px; }
+.story-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.story-dots { display: flex; gap: 5px; }
+.story-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.2); transition: .2s; }
+.story-dots i.on { width: 18px; border-radius: 99px; background: var(--available); }
+
+/* Comparador Lado a Lado */
+.compare-panel {
+  margin-top: 12px; padding: 14px; border-radius: 12px; border: 1px solid rgba(245, 158, 11, .4);
+  background: rgba(15, 23, 42, .72);
+}
+.compare-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 680px) { .compare-grid { grid-template-columns: 1fr; } }
+.compare-col {
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: rgba(255,255,255,.03);
+}
+.compare-col h4 { font-size: 13px; margin-bottom: 8px; display: flex; justify-content: space-between; }
+.compare-col dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px; }
+.compare-col dt { color: var(--muted); font-size: 11px; }
+.compare-col dd { font-weight: 700; text-align: right; }

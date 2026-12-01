@@ -46,6 +46,11 @@
     fireworks: [],
     evacFlow: null,
     goalTimer: 0,
+    olaActive: false,
+    facadeUniforms: null,
+    dustPoints: null,
+    beamMeshes: [],
+    mouseParallax: { x: 0, y: 0 },
     callbacks: {},
     canvas: null,
     tooltip: null,
@@ -164,6 +169,34 @@
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.9, transparent: true, opacity: 0.55 }));
       this.scene.add(this.stars);
+
+      // Partículas atmosféricas flutuando dentro da arena (estilo WebGL Awwwards)
+      const dust = [];
+      for (let i = 0; i < 160; i++) {
+        dust.push((Math.random() - 0.5) * 95, 2 + Math.random() * 24, (Math.random() - 0.5) * 130);
+      }
+      const dGeo = new THREE.BufferGeometry();
+      dGeo.setAttribute('position', new THREE.Float32BufferAttribute(dust, 3));
+      this.dustPoints = new THREE.Points(
+        dGeo,
+        new THREE.PointsMaterial({ color: 0xa5f3fc, size: 0.45, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      this.scene.add(this.dustPoints);
+
+      // Feixes de luz volumétricos sutis descendo dos refletores da cobertura
+      const beamGeo = new THREE.CylinderGeometry(1.2, 18, 24, 20, 1, true);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xbae6fd, transparent: true, opacity: 0.045,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false
+      });
+      [[-36, 11, -48], [36, 11, -48], [-36, 11, 48], [36, 11, 48]].forEach(([x, y, z]) => {
+        const b = new THREE.Mesh(beamGeo, beamMat);
+        b.position.set(x * 0.72, y, z * 0.72);
+        b.lookAt(x * 0.2, 0, z * 0.2);
+        b.rotateX(Math.PI / 2);
+        this.scene.add(b);
+        this.beamMeshes.push(b);
+      });
     },
 
     setNightMode(isNight) {
@@ -208,6 +241,7 @@
         if (this.stars) this.stars.visible = false;
         this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = 0.45; });
       }
+      this.beamMeshes.forEach(b => { b.visible = mode !== 'day'; });
     },
 
     setRoofVisible(visible) {
@@ -660,10 +694,37 @@
       podium.receiveShadow = true;
       this.facadeGroup.add(podium);
 
-      // Envoltória translúcida iluminada + costelas estruturais ao redor da arena
-      const shellMat = new THREE.MeshStandardMaterial({
-        color: 0x0e7490, emissive: 0x083344, emissiveIntensity: 0.45,
-        transparent: true, opacity: 0.52, roughness: 0.3, metalness: 0.4, side: THREE.DoubleSide
+      // Envoltória translúcida com Shader GLSL customizado (onda de energia ETFE)
+      this.facadeUniforms = { uTime: { value: 0 }, uGoal: { value: 0 } };
+      const shellMat = new THREE.ShaderMaterial({
+        uniforms: this.facadeUniforms,
+        transparent: true,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec3 vWorldPos;
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uGoal;
+          varying vec3 vWorldPos;
+          varying vec2 vUv;
+          void main() {
+            float angle = atan(vWorldPos.z, vWorldPos.x);
+            float wave = 0.5 + 0.5 * sin(angle * 4.0 - uTime * 1.8 + vUv.y * 2.5);
+            vec3 baseCol = vec3(0.03, 0.25, 0.36);
+            vec3 glowCol = mix(vec3(0.13, 0.83, 0.93), vec3(0.96, 0.62, 0.04), uGoal);
+            vec3 col = mix(baseCol, glowCol, wave * (0.45 + 0.5 * uGoal));
+            float alpha = 0.38 + 0.22 * wave;
+            gl_FragColor = vec4(col, alpha);
+          }
+        `
       });
       const ribMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.3 });
 
@@ -834,9 +895,17 @@
       this.scene.add(this.roofGroup);
     },
 
+    setOla(on) {
+      this.olaActive = on;
+      if (!on && this.ready && this._lastSync) {
+        this.syncState(this._lastSync.stadium, this._lastSync.cart, this._lastSync.E);
+      }
+    },
+
     /* ---------------- Sincronização ---------------- */
     syncState(stadium, cart, E) {
       if (!this.ready) return;
+      this._lastSync = { stadium, cart, E };
       const THREE = global.THREE;
       const cartSet = new Set(cart.map(c => c.seatId));
       const dummy = new THREE.Object3D();
@@ -939,6 +1008,8 @@
         const rect = this.canvas.getBoundingClientRect();
         this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.mouseParallax.x = this.pointer.x;
+        this.mouseParallax.y = this.pointer.y;
         this._raycastHover(e.clientX - rect.left, e.clientY - rect.top);
       });
 
@@ -1043,8 +1114,41 @@
         if (r.material.opacity > 0) r.material.opacity = pulse;
       });
 
-      // Placas de publicidade LED deslizantes
+      // Placas de publicidade LED deslizantes + Shader da fachada + Partículas
+      const now = performance.now() * 0.001;
       if (this.ribbonTex) this.ribbonTex.offset.x += 0.0016;
+      if (this.facadeUniforms) {
+        this.facadeUniforms.uTime.value = now;
+        this.facadeUniforms.uGoal.value = this.goalTimer > 0 ? 1.0 : 0.0;
+      }
+      if (this.dustPoints) {
+        this.dustPoints.rotation.y = now * 0.03;
+      }
+
+      // Parallax sutil de profundidade acompanhando o ponteiro
+      if (!this.tourActive && !this.autoRotate) {
+        const targetRotY = this.mouseParallax.x * 0.025;
+        this.scene.rotation.y += (targetRotY - this.scene.rotation.y) * 0.04;
+      } else {
+        this.scene.rotation.y += (0 - this.scene.rotation.y) * 0.06;
+      }
+
+      // Efeito "Ola" da torcida nas arquibancadas
+      if (this.olaActive && this.seatMesh && this.seatRecords.length) {
+        const dummy = new global.THREE.Object3D();
+        for (let i = 0; i < this.seatRecords.length; i++) {
+          const rec = this.seatRecords[i];
+          if (rec.seat.status !== 'occupied') continue;
+          const ang = Math.atan2(rec.pos.z, rec.pos.x);
+          const wave = Math.max(0, Math.sin(ang * 2.0 - now * 4.5));
+          dummy.position.set(rec.pos.x, rec.pos.y + wave * 0.65, rec.pos.z);
+          dummy.rotation.set(0, rec.rotY, 0);
+          dummy.scale.set(1, 1 + wave * 0.35, 1);
+          dummy.updateMatrix();
+          this.seatMesh.setMatrixAt(i, dummy.matrix);
+        }
+        this.seatMesh.instanceMatrix.needsUpdate = true;
+      }
 
       // Efeito de pulso dos holofotes em comemoração de gol
       if (this.goalTimer > 0) {

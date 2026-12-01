@@ -4,12 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Arena Tech · Ingressos + Engenharia de Arquibancadas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js" defer></script>
 </head>
 <body>
+  <div id="preloader" class="preloader" aria-hidden="true">
+    <div class="pre-inner">
+      <div class="pre-logo">AT</div>
+      <div class="pre-title">ARENA TECH</div>
+      <div class="pre-sub">EXPERIÊNCIA 3D & ENGENHARIA DE ARQUIBANCADAS</div>
+      <div class="pre-bar"><span id="preProgress"></span></div>
+    </div>
+  </div>
+  <div id="customCursor" class="custom-cursor" aria-hidden="true"><span id="cursorLabel"></span></div>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-logo">AT</span>
@@ -22,6 +35,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button id="btnStory" class="btn btn-ghost" aria-pressed="false" title="Jornada interativa por capítulos"><i data-lucide="compass"></i> Experiência</button>
       <button id="btnSound" class="btn btn-ghost" aria-pressed="false" title="Ativar som ambiente e efeitos"><i data-lucide="volume-x"></i> Som</button>
       <button id="btnMyTickets" class="btn btn-ghost" title="Ver ingressos já comprados"><i data-lucide="qr-code"></i> Meus Ingressos <span id="purchasedBadge" class="badge">0</span></button>
       <button id="btnXray" class="btn btn-ghost" aria-pressed="false"><i data-lucide="scan-line"></i> Raio-X</button>
@@ -56,11 +70,25 @@
             <button class="btn btn-sm" data-cam="overview" title="Visão aérea geral"><i data-lucide="globe"></i> Aérea</button>
             <button class="btn btn-sm" data-cam="field" title="Nível do gramado"><i data-lucide="goal"></i> Gramado</button>
             <button class="btn btn-sm" id="btnTour" aria-pressed="false" title="Voo cinematográfico pela arena"><i data-lucide="video"></i> Tour 3D</button>
+            <button class="btn btn-sm" id="btnOla" aria-pressed="false" title="Ativar onda da torcida nas arquibancadas"><i data-lucide="waves"></i> Ola 3D</button>
             <button class="btn btn-sm" id="btnAutoRotate" aria-pressed="false" title="Girar automaticamente"><i data-lucide="refresh-cw"></i> Auto-giro</button>
             <button class="btn btn-sm" id="btnWeather" title="Alternar Noite / Pôr do Sol / Dia"><i data-lucide="moon"></i> Noite</button>
             <button class="btn btn-sm" id="btnRoof" aria-pressed="true" title="Mostrar/ocultar cobertura"><i data-lucide="umbrella"></i> Cobertura</button>
             <button class="btn btn-sm btn-goal" id="btnGoal" title="Disparar comemoração de gol no estádio 3D"><i data-lucide="sparkles"></i> Simular Gol!</button>
           </div>
+          <aside id="storyOverlay" class="story-overlay hidden" aria-label="Capítulos da Experiência">
+            <div class="story-head">
+              <span class="badge" id="storyBadge">CAPÍTULO 01 / 04</span>
+              <button id="btnCloseStory" class="btn btn-sm" type="button" aria-label="Sair da experiência"><i data-lucide="x"></i></button>
+            </div>
+            <h3 id="storyTitle">Arquitetura & Fachada ETFE</h3>
+            <p id="storyDesc">Bowl fechado com 48 costelas estruturais, membrana translúcida e cobertura cantilever com anel de LEDs.</p>
+            <div class="story-nav">
+              <button id="btnStoryPrev" class="btn btn-sm" type="button"><i data-lucide="chevron-left"></i> Anterior</button>
+              <div class="story-dots" id="storyDots"></div>
+              <button id="btnStoryNext" class="btn btn-sm btn-accent" type="button">Próximo <i data-lucide="chevron-right"></i></button>
+            </div>
+          </aside>
         </div>
         <svg id="stadiumSvg" class="hidden" viewBox="0 0 800 560" role="img" aria-label="Planta do estádio"></svg>
 
@@ -114,6 +142,7 @@
         <div id="isoPanel" class="iso-panel">
           <div class="iso-empty muted"><i data-lucide="eye"></i> Passe o mouse sobre um assento para ver a isóptica.</div>
         </div>
+        <div id="comparePanel" class="compare-panel hidden"></div>
       </div>
 
       <div id="xrayPanel" class="xray hidden"></div>

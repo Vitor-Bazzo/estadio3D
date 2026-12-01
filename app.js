@@ -23,7 +23,10 @@
     coupon: null,        // { code, pct, vipOnly }
     simLoadPct: null,    // null = real; ou 20..100 simulado
     scoreHome: 0,
-    scoreAway: 0
+    scoreAway: 0,
+    compareIds: [],      // até 2 seatIds para comparação lado a lado
+    storyIdx: 0,
+    storyActive: false
   };
 
   function load() {
@@ -234,6 +237,49 @@
   /* ---------------- Isóptica ---------------- */
   function resetIso() {
     $('#isoPanel').innerHTML = `<div class="iso-empty muted"><i data-lucide="eye"></i> Passe o mouse sobre um assento para ver a isóptica.</div>`;
+    const cmpBtn = $('#btnCompareSeat');
+    if (cmpBtn) {
+      cmpBtn.addEventListener('click', () => addToCompare(seat.id));
+    }
+    icons();
+  }
+
+  function addToCompare(seatId) {
+    if (state.compareIds.includes(seatId)) return;
+    if (state.compareIds.length >= 2) state.compareIds.shift();
+    state.compareIds.push(seatId);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const panel = $('#comparePanel');
+    if (!panel) return;
+    if (!state.compareIds.length) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    const items = state.compareIds.map(id => findSeat(id)).filter(Boolean);
+    const maxC = Math.max(...items.map(x => x.seat.iso.cValue));
+    const minP = Math.min(...items.map(x => seatPrice(x.sector, x.seat)));
+    panel.innerHTML = `
+      <div class="compare-head">
+        <strong><i data-lucide="git-compare"></i> Comparador de Assentos (${items.length}/2)</strong>
+        <button id="btnClearCompare" class="btn btn-sm" type="button">Limpar</button>
+      </div>
+      <div class="compare-grid">
+        ${items.map(({ sector, seat }) => {
+          const p = seatPrice(sector, seat);
+          return `<div class="compare-col" style="border-left:4px solid ${sector.color}">
+            <h4><span>${sector.short} · ${seat.label}</span><span class="badge ${ratingBadge(seat.iso.rating)}">${seat.iso.rating}</span></h4>
+            <dl>
+              <dt>Distância</dt><dd>${seat.iso.distCenter} m</dd>
+              <dt>Inclinação</dt><dd>${seat.iso.rake}°</dd>
+              <dt>C-value</dt><dd style="${items.length === 2 && seat.iso.cValue === maxC ? 'color:#4ade80' : ''}">${seat.iso.cValue} mm</dd>
+              <dt>Obstrução</dt><dd>${seat.iso.pillar ? 'Pilar' : 'Livre'}</dd>
+              <dt>Preço Inteira</dt><dd style="${items.length === 2 && p === minP ? 'color:#4ade80' : ''}">${brl(p)}</dd>
+            </dl>
+          </div>`;
+        }).join('')}
+      </div>`;
+    $('#btnClearCompare').addEventListener('click', () => { state.compareIds = []; renderCompare(); });
     icons();
   }
   function ratingBadge(r) {
@@ -249,6 +295,7 @@
       <div class="iso-head">
         <strong>Isóptica · ${sec.short} · Fileira ${seat.rowLabel} · Assento ${seat.number} ${seat.pcd ? '<span class="badge">PCD</span>' : ''}</strong>
         <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn-sm" id="btnCompareSeat" type="button" title="Adicionar ao comparador lado a lado"><i data-lucide="git-compare"></i> Comparar</button>
           <button class="btn btn-sm" id="btnSeatPov" type="button" title="Ver o campo exatamente deste assento em 3D"><i data-lucide="eye"></i> POV 3D</button>
           <span class="badge ${ratingBadge(i.rating)}">${i.rating}${i.pillar ? ' · pilar de cobertura' : ''}</span>
         </div>
@@ -272,6 +319,49 @@
         toast(`Visão do assento ${seat.label} (${sec.short}) · Isóptica: ${i.rating}`);
       });
     }
+    const cmpBtn = $('#btnCompareSeat');
+    if (cmpBtn) {
+      cmpBtn.addEventListener('click', () => addToCompare(seat.id));
+    }
+    icons();
+  }
+
+  function addToCompare(seatId) {
+    if (state.compareIds.includes(seatId)) return;
+    if (state.compareIds.length >= 2) state.compareIds.shift();
+    state.compareIds.push(seatId);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const panel = $('#comparePanel');
+    if (!panel) return;
+    if (!state.compareIds.length) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    const items = state.compareIds.map(id => findSeat(id)).filter(Boolean);
+    const maxC = Math.max(...items.map(x => x.seat.iso.cValue));
+    const minP = Math.min(...items.map(x => seatPrice(x.sector, x.seat)));
+    panel.innerHTML = `
+      <div class="compare-head">
+        <strong><i data-lucide="git-compare"></i> Comparador de Assentos (${items.length}/2)</strong>
+        <button id="btnClearCompare" class="btn btn-sm" type="button">Limpar</button>
+      </div>
+      <div class="compare-grid">
+        ${items.map(({ sector, seat }) => {
+          const p = seatPrice(sector, seat);
+          return `<div class="compare-col" style="border-left:4px solid ${sector.color}">
+            <h4><span>${sector.short} · ${seat.label}</span><span class="badge ${ratingBadge(seat.iso.rating)}">${seat.iso.rating}</span></h4>
+            <dl>
+              <dt>Distância</dt><dd>${seat.iso.distCenter} m</dd>
+              <dt>Inclinação</dt><dd>${seat.iso.rake}°</dd>
+              <dt>C-value</dt><dd style="${items.length === 2 && seat.iso.cValue === maxC ? 'color:#4ade80' : ''}">${seat.iso.cValue} mm</dd>
+              <dt>Obstrução</dt><dd>${seat.iso.pillar ? 'Pilar' : 'Livre'}</dd>
+              <dt>Preço Inteira</dt><dd style="${items.length === 2 && p === minP ? 'color:#4ade80' : ''}">${brl(p)}</dd>
+            </dl>
+          </div>`;
+        }).join('')}
+      </div>`;
+    $('#btnClearCompare').addEventListener('click', () => { state.compareIds = []; renderCompare(); });
     icons();
   }
 
@@ -382,6 +472,49 @@
     $('#total').textContent = brl(t.total);
     $('#btnCheckout').disabled = !state.cart.length;
     $('#purchasedBadge').textContent = state.purchased.length;
+    const cmpBtn = $('#btnCompareSeat');
+    if (cmpBtn) {
+      cmpBtn.addEventListener('click', () => addToCompare(seat.id));
+    }
+    icons();
+  }
+
+  function addToCompare(seatId) {
+    if (state.compareIds.includes(seatId)) return;
+    if (state.compareIds.length >= 2) state.compareIds.shift();
+    state.compareIds.push(seatId);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const panel = $('#comparePanel');
+    if (!panel) return;
+    if (!state.compareIds.length) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    const items = state.compareIds.map(id => findSeat(id)).filter(Boolean);
+    const maxC = Math.max(...items.map(x => x.seat.iso.cValue));
+    const minP = Math.min(...items.map(x => seatPrice(x.sector, x.seat)));
+    panel.innerHTML = `
+      <div class="compare-head">
+        <strong><i data-lucide="git-compare"></i> Comparador de Assentos (${items.length}/2)</strong>
+        <button id="btnClearCompare" class="btn btn-sm" type="button">Limpar</button>
+      </div>
+      <div class="compare-grid">
+        ${items.map(({ sector, seat }) => {
+          const p = seatPrice(sector, seat);
+          return `<div class="compare-col" style="border-left:4px solid ${sector.color}">
+            <h4><span>${sector.short} · ${seat.label}</span><span class="badge ${ratingBadge(seat.iso.rating)}">${seat.iso.rating}</span></h4>
+            <dl>
+              <dt>Distância</dt><dd>${seat.iso.distCenter} m</dd>
+              <dt>Inclinação</dt><dd>${seat.iso.rake}°</dd>
+              <dt>C-value</dt><dd style="${items.length === 2 && seat.iso.cValue === maxC ? 'color:#4ade80' : ''}">${seat.iso.cValue} mm</dd>
+              <dt>Obstrução</dt><dd>${seat.iso.pillar ? 'Pilar' : 'Livre'}</dd>
+              <dt>Preço Inteira</dt><dd style="${items.length === 2 && p === minP ? 'color:#4ade80' : ''}">${brl(p)}</dd>
+            </dl>
+          </div>`;
+        }).join('')}
+      </div>`;
+    $('#btnClearCompare').addEventListener('click', () => { state.compareIds = []; renderCompare(); });
     icons();
   }
 
@@ -510,6 +643,49 @@
       S3D.triggerEvacuation();
       toast('Simulando fluxo de evacuação pelos vomitórios em 3D...');
     });
+    const cmpBtn = $('#btnCompareSeat');
+    if (cmpBtn) {
+      cmpBtn.addEventListener('click', () => addToCompare(seat.id));
+    }
+    icons();
+  }
+
+  function addToCompare(seatId) {
+    if (state.compareIds.includes(seatId)) return;
+    if (state.compareIds.length >= 2) state.compareIds.shift();
+    state.compareIds.push(seatId);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const panel = $('#comparePanel');
+    if (!panel) return;
+    if (!state.compareIds.length) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    const items = state.compareIds.map(id => findSeat(id)).filter(Boolean);
+    const maxC = Math.max(...items.map(x => x.seat.iso.cValue));
+    const minP = Math.min(...items.map(x => seatPrice(x.sector, x.seat)));
+    panel.innerHTML = `
+      <div class="compare-head">
+        <strong><i data-lucide="git-compare"></i> Comparador de Assentos (${items.length}/2)</strong>
+        <button id="btnClearCompare" class="btn btn-sm" type="button">Limpar</button>
+      </div>
+      <div class="compare-grid">
+        ${items.map(({ sector, seat }) => {
+          const p = seatPrice(sector, seat);
+          return `<div class="compare-col" style="border-left:4px solid ${sector.color}">
+            <h4><span>${sector.short} · ${seat.label}</span><span class="badge ${ratingBadge(seat.iso.rating)}">${seat.iso.rating}</span></h4>
+            <dl>
+              <dt>Distância</dt><dd>${seat.iso.distCenter} m</dd>
+              <dt>Inclinação</dt><dd>${seat.iso.rake}°</dd>
+              <dt>C-value</dt><dd style="${items.length === 2 && seat.iso.cValue === maxC ? 'color:#4ade80' : ''}">${seat.iso.cValue} mm</dd>
+              <dt>Obstrução</dt><dd>${seat.iso.pillar ? 'Pilar' : 'Livre'}</dd>
+              <dt>Preço Inteira</dt><dd style="${items.length === 2 && p === minP ? 'color:#4ade80' : ''}">${brl(p)}</dd>
+            </dl>
+          </div>`;
+        }).join('')}
+      </div>`;
+    $('#btnClearCompare').addEventListener('click', () => { state.compareIds = []; renderCompare(); });
     icons();
   }
 
@@ -716,6 +892,91 @@
       e.currentTarget.setAttribute('aria-pressed', String(next));
     });
 
+    $('#btnOla').addEventListener('click', e => {
+      if (!S3D || !S3D.ready) return;
+      const next = !S3D.olaActive;
+      S3D.setOla(next);
+      e.currentTarget.setAttribute('aria-pressed', String(next));
+      toast(next ? '🌊 Onda "Ola" ativada nas arquibancadas!' : 'Ola desativada.');
+    });
+
+    // Scrollytelling / Modo Experiência por Capítulos
+    const STORY_CHAPTERS = [
+      {
+        badge: 'CAPÍTULO 01 / 04',
+        title: 'Arquitetura & Fachada ETFE',
+        desc: 'Bowl fechado com 48 costelas estruturais, shader de energia na fachada translúcida e cobertura cantilever com anel de LEDs.',
+        apply: () => {
+          if (state.xray) { state.xray = false; renderXray(); if (S3D) S3D.setXrayMode(false); }
+          if (S3D) { S3D.setOla(false); S3D.focusPreset('overview'); }
+        }
+      },
+      {
+        badge: 'CAPÍTULO 02 / 04',
+        title: 'Engenharia de Isóptica',
+        desc: 'Degraus calculados (espelho × piso) garantem C-value ≥ 90 mm para visão limpa do gramado, exceto atrás dos pilares estruturais do Sul.',
+        apply: () => {
+          if (state.xray) { state.xray = false; renderXray(); if (S3D) S3D.setXrayMode(false); }
+          if (S3D) S3D.focusPreset('sector', 'oeste');
+        }
+      },
+      {
+        badge: 'CAPÍTULO 03 / 04',
+        title: 'Segurança, Raio-X & Fluxo',
+        desc: 'Vomitórios dimensionados para escoamento abaixo de 8 minutos. Observe o fluxo animado de torcedores saindo pelas escadas.',
+        apply: () => {
+          state.xray = true; renderXray();
+          if (S3D) { S3D.setXrayMode(true); S3D.focusPreset('overview'); S3D.triggerEvacuation(); }
+        }
+      },
+      {
+        badge: 'CAPÍTULO 04 / 04',
+        title: 'Matchday & Escolha seu Lugar',
+        desc: 'Desça ao nível do gramado, sinta a vibração da torcida com a Ola 3D e selecione seu assento diretamente na arquibancada.',
+        apply: () => {
+          if (state.xray) { state.xray = false; renderXray(); if (S3D) S3D.setXrayMode(false); }
+          if (S3D) { S3D.focusPreset('field'); S3D.setOla(true); }
+          $('#btnOla').setAttribute('aria-pressed', 'true');
+        }
+      }
+    ];
+
+    function setStoryChapter(idx) {
+      state.storyIdx = (idx + STORY_CHAPTERS.length) % STORY_CHAPTERS.length;
+      const ch = STORY_CHAPTERS[state.storyIdx];
+      $('#storyBadge').textContent = ch.badge;
+      $('#storyTitle').textContent = ch.title;
+      $('#storyDesc').textContent = ch.desc;
+      $('#storyDots').innerHTML = STORY_CHAPTERS.map((_, i) => `<i class="${i === state.storyIdx ? 'on' : ''}"></i>`).join('');
+      ch.apply();
+    }
+
+    function toggleStory(force) {
+      state.storyActive = force !== undefined ? force : !state.storyActive;
+      $('#btnStory').setAttribute('aria-pressed', String(state.storyActive));
+      $('#storyOverlay').classList.toggle('hidden', !state.storyActive);
+      if (state.storyActive) {
+        if (state.current) backToOverview();
+        setViewMode('3d');
+        setStoryChapter(0);
+      } else if (S3D) {
+        S3D.setOla(false);
+        $('#btnOla').setAttribute('aria-pressed', 'false');
+      }
+    }
+
+    $('#btnStory').addEventListener('click', () => toggleStory());
+    $('#btnCloseStory').addEventListener('click', () => toggleStory(false));
+    $('#btnStoryPrev').addEventListener('click', () => setStoryChapter(state.storyIdx - 1));
+    $('#btnStoryNext').addEventListener('click', () => setStoryChapter(state.storyIdx + 1));
+    $('#storyOverlay').addEventListener('wheel', e => {
+      e.preventDefault();
+      if (toggleStory._lock) return;
+      toggleStory._lock = true;
+      setTimeout(() => { toggleStory._lock = false; }, 450);
+      setStoryChapter(state.storyIdx + (e.deltaY > 0 ? 1 : -1));
+    }, { passive: false });
+
     $('#btnGoal').addEventListener('click', () => {
       state.scoreHome++;
       $('#scoreHome').textContent = state.scoreHome;
@@ -780,6 +1041,97 @@
     renderCart();
     renderXray();
     init3D();
+    initCursorAndGlow();
+    runPreloader();
+    const cmpBtn = $('#btnCompareSeat');
+    if (cmpBtn) {
+      cmpBtn.addEventListener('click', () => addToCompare(seat.id));
+    }
+    icons();
+  }
+
+  function runPreloader() {
+    const pre = $('#preloader'), bar = $('#preProgress');
+    if (!pre || !bar) return;
+    requestAnimationFrame(() => { bar.style.width = '70%'; });
+    setTimeout(() => { bar.style.width = '100%'; }, 300);
+    setTimeout(() => { pre.classList.add('done'); }, 700);
+  }
+
+  function initCursorAndGlow() {
+    const cur = $('#customCursor'), lbl = $('#cursorLabel');
+    if (!cur || window.matchMedia('(pointer: coarse)').matches) return;
+    let tx = -100, ty = -100, cx = -100, cy = -100;
+    document.addEventListener('pointermove', e => {
+      tx = e.clientX; ty = e.clientY;
+      const el = e.target;
+      const secCard = el.closest('.sector-card');
+      if (secCard) {
+        const r = secCard.getBoundingClientRect();
+        secCard.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        secCard.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      }
+      if (el.closest('#stadium3dCanvas')) {
+        cur.className = 'custom-cursor has-label';
+        lbl.textContent = 'GIRAR 3D';
+      } else if (el.closest('.seat:not(:disabled)')) {
+        cur.className = 'custom-cursor has-label';
+        lbl.textContent = 'ASSENTO';
+      } else if (secCard) {
+        cur.className = 'custom-cursor has-label';
+        lbl.textContent = 'EXPLORAR';
+      } else if (el.closest('button, a, select, input')) {
+        cur.className = 'custom-cursor active';
+        lbl.textContent = '';
+      } else {
+        cur.className = 'custom-cursor';
+        lbl.textContent = '';
+      }
+    });
+    (function loop() {
+      cx += (tx - cx) * 0.22;
+      cy += (ty - cy) * 0.22;
+      cur.style.transform = `translate3d(${cx}px, ${cy}px, 0) translate(-50%, -50%)`;
+      requestAnimationFrame(loop);
+    })();
+  }
+
+  function addToCompare(seatId) {
+    if (state.compareIds.includes(seatId)) return;
+    if (state.compareIds.length >= 2) state.compareIds.shift();
+    state.compareIds.push(seatId);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const panel = $('#comparePanel');
+    if (!panel) return;
+    if (!state.compareIds.length) { panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+    const items = state.compareIds.map(id => findSeat(id)).filter(Boolean);
+    const maxC = Math.max(...items.map(x => x.seat.iso.cValue));
+    const minP = Math.min(...items.map(x => seatPrice(x.sector, x.seat)));
+    panel.innerHTML = `
+      <div class="compare-head">
+        <strong><i data-lucide="git-compare"></i> Comparador de Assentos (${items.length}/2)</strong>
+        <button id="btnClearCompare" class="btn btn-sm" type="button">Limpar</button>
+      </div>
+      <div class="compare-grid">
+        ${items.map(({ sector, seat }) => {
+          const p = seatPrice(sector, seat);
+          return `<div class="compare-col" style="border-left:4px solid ${sector.color}">
+            <h4><span>${sector.short} · ${seat.label}</span><span class="badge ${ratingBadge(seat.iso.rating)}">${seat.iso.rating}</span></h4>
+            <dl>
+              <dt>Distância</dt><dd>${seat.iso.distCenter} m</dd>
+              <dt>Inclinação</dt><dd>${seat.iso.rake}°</dd>
+              <dt>C-value</dt><dd style="${items.length === 2 && seat.iso.cValue === maxC ? 'color:#4ade80' : ''}">${seat.iso.cValue} mm</dd>
+              <dt>Obstrução</dt><dd>${seat.iso.pillar ? 'Pilar' : 'Livre'}</dd>
+              <dt>Preço Inteira</dt><dd style="${items.length === 2 && p === minP ? 'color:#4ade80' : ''}">${brl(p)}</dd>
+            </dl>
+          </div>`;
+        }).join('')}
+      </div>`;
+    $('#btnClearCompare').addEventListener('click', () => { state.compareIds = []; renderCompare(); });
     icons();
   }
 
