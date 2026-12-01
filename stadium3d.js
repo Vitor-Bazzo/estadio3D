@@ -1,5 +1,8 @@
 /* =========================================================
-   stadium3d.js — Motor 3D do Estádio (Three.js + OrbitControls)
+   stadium3d.js — Arena 3D Realista (Three.js + OrbitControls)
+   Inspirado em arenas modernas (Tottenham, Allianz, Neo Química):
+   bowl fechado, cobertura cantilever com treliças e LEDs integrados,
+   fachada com costelas, telões, placas LED, bancos de reserva e cadeiras em L.
    ========================================================= */
 (function (global) {
   'use strict';
@@ -11,21 +14,25 @@
     renderer: null,
     controls: null,
     seatMesh: null,
-    seatRecords: [],      // índice da instância -> { sector, seat, pos, rotY }
-    seatIndexById: {},    // seatId -> índice
-    sectorMeshes: [],     // meshes clicáveis dos setores
-    standMaterials: [],   // materiais das arquibancadas (p/ modo Raio-X)
-    vomitoryMeshes: [],   // escadas/vomitórios (destaque no Raio-X)
-    alertRings: {},       // sectorId -> mesh de alerta (>90%)
+    seatRecords: [],
+    seatIndexById: {},
+    sectorMeshes: [],
+    standMaterials: [],
+    vomitoryMeshes: [],
+    alertRings: {},
     roofGroup: null,
+    facadeGroup: null,
+    stars: null,
     floodLights: [],
+    ledMeshes: [],
     ambientLight: null,
+    hemiLight: null,
     sunLight: null,
     raycaster: null,
     pointer: null,
     hoverIdx: -1,
     hoverSectorId: null,
-    camAnim: null,        // { fromPos, toPos, fromTarget, toTarget, t }
+    camAnim: null,
     nightMode: true,
     showRoof: true,
     xrayMode: false,
@@ -45,34 +52,38 @@
       const h = this.canvas.clientHeight || 500;
 
       this.scene = new THREE.Scene();
-      this.scene.background = new THREE.Color(0x060b16);
-      this.scene.fog = new THREE.FogExp2(0x060b16, 0.0028);
+      this.scene.background = new THREE.Color(0x050914);
+      this.scene.fog = new THREE.FogExp2(0x050914, 0.0022);
 
-      this.camera = new THREE.PerspectiveCamera(45, w / h, 0.5, 600);
-      this.camera.position.set(95, 76, 108);
+      this.camera = new THREE.PerspectiveCamera(44, w / h, 0.5, 700);
+      this.camera.position.set(84, 88, 102);
 
       this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
       this.renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
       this.renderer.setSize(w, h, false);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.08;
 
       this.controls = new THREE.OrbitControls(this.camera, this.canvas);
       this.controls.enableDamping = true;
       this.controls.dampingFactor = 0.07;
       this.controls.maxPolarAngle = Math.PI / 2 - 0.025;
-      this.controls.minDistance = 10;
-      this.controls.maxDistance = 240;
+      this.controls.minDistance = 8;
+      this.controls.maxDistance = 260;
       this.controls.target.set(0, 2, 0);
 
       this.raycaster = new THREE.Raycaster();
       this.pointer = new THREE.Vector2(-99, -99);
 
       this._buildLights();
-      this._buildField();
+      this._buildEnvironment();
+      this._buildFieldAndPitchside();
       this._buildStadiumStructure(opts.stadium, opts.engineering);
+      this._buildExteriorFacadeAndCorners(opts.stadium, opts.engineering);
       this._buildSeats(opts.stadium, opts.engineering);
-      this._buildRoofAndTowers();
+      this._buildCantileverRoof();
       this._bindEvents();
 
       this.ready = true;
@@ -81,44 +92,82 @@
       return true;
     },
 
-    /* ---------------- Iluminação ---------------- */
+    /* ---------------- Iluminação & Atmosfera ---------------- */
     _buildLights() {
       const THREE = global.THREE;
-      this.ambientLight = new THREE.AmbientLight(0x94a3b8, 0.75);
+      this.hemiLight = new THREE.HemisphereLight(0xcbd5e1, 0x0f172a, 0.55);
+      this.scene.add(this.hemiLight);
+
+      this.ambientLight = new THREE.AmbientLight(0x94a3b8, 0.45);
       this.scene.add(this.ambientLight);
 
-      this.sunLight = new THREE.DirectionalLight(0xffffff, 0.85);
-      this.sunLight.position.set(70, 110, 60);
+      this.sunLight = new THREE.DirectionalLight(0xfffbeb, 0.75);
+      this.sunLight.position.set(80, 120, 70);
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.mapSize.set(2048, 2048);
       this.sunLight.shadow.camera.near = 20;
-      this.sunLight.shadow.camera.far = 260;
-      const d = 95;
+      this.sunLight.shadow.camera.far = 290;
+      const d = 105;
       this.sunLight.shadow.camera.left = -d;
       this.sunLight.shadow.camera.right = d;
       this.sunLight.shadow.camera.top = d;
       this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.bias = -0.0005;
       this.scene.add(this.sunLight);
 
-      const corners = [[-48, 42, -66], [48, 42, -66], [-48, 42, 66], [48, 42, 66]];
-      corners.forEach(([x, y, z]) => {
-        const spot = new THREE.SpotLight(0xe0f2fe, 1.15, 220, Math.PI / 4, 0.45, 1.1);
+      // Refletores integrados ao anel interno da cobertura (padrão broadcast 4K)
+      const rimPositions = [
+        [-38, 25, -52], [38, 25, -52],
+        [-38, 25, 52],  [38, 25, 52],
+        [-42, 25, 0],   [42, 25, 0]
+      ];
+      rimPositions.forEach(([x, y, z]) => {
+        const spot = new THREE.SpotLight(0xf0f9ff, 1.65, 220, Math.PI / 2.8, 0.5, 0.9);
         spot.position.set(x, y, z);
-        spot.target.position.set(0, 0, 0);
+        spot.target.position.set(x * 0.2, 0, z * 0.2);
         this.scene.add(spot);
         this.scene.add(spot.target);
         this.floodLights.push(spot);
       });
     },
 
+    _buildEnvironment() {
+      const THREE = global.THREE;
+      // Esplanada externa urbana ao redor da arena
+      const ground = new THREE.Mesh(
+        new THREE.CircleGeometry(320, 64),
+        new THREE.MeshStandardMaterial({ color: 0x070c18, roughness: 0.95, metalness: 0.05 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -1.25;
+      ground.receiveShadow = true;
+      this.scene.add(ground);
+
+      // Estrelas sutis para o modo noturno
+      const pts = [];
+      for (let i = 0; i < 450; i++) {
+        const r = 240 + Math.random() * 140;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI * 0.42;
+        pts.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.9, transparent: true, opacity: 0.55 }));
+      this.scene.add(this.stars);
+    },
+
     setNightMode(isNight) {
       this.nightMode = isNight;
       if (!this.ready) return;
-      this.scene.background.setHex(isNight ? 0x060b16 : 0x1e3a5f);
-      this.scene.fog.color.setHex(isNight ? 0x060b16 : 0x1e3a5f);
-      this.ambientLight.intensity = isNight ? 0.65 : 1.05;
-      this.sunLight.intensity = isNight ? 0.65 : 1.35;
-      this.floodLights.forEach(l => { l.intensity = isNight ? 1.25 : 0.15; });
+      this.scene.background.setHex(isNight ? 0x050914 : 0x3b6fa0);
+      this.scene.fog.color.setHex(isNight ? 0x050914 : 0x4b83b8);
+      this.hemiLight.intensity = isNight ? 0.55 : 0.9;
+      this.ambientLight.intensity = isNight ? 0.45 : 0.75;
+      this.sunLight.intensity = isNight ? 0.75 : 1.55;
+      this.floodLights.forEach(l => { l.intensity = isNight ? 1.1 : 0.1; });
+      if (this.stars) this.stars.visible = isNight;
+      this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = isNight ? 1.0 : 0.45; });
     },
 
     setRoofVisible(visible) {
@@ -130,7 +179,7 @@
       this.autoRotate = on;
       if (this.controls) {
         this.controls.autoRotate = on;
-        this.controls.autoRotateSpeed = 1.2;
+        this.controls.autoRotateSpeed = 0.9;
       }
     },
 
@@ -139,38 +188,43 @@
       if (!this.ready) return;
       this.standMaterials.forEach(m => {
         m.transparent = on;
-        m.opacity = on ? 0.28 : 1.0;
+        m.opacity = on ? 0.25 : 1.0;
         m.wireframe = on;
         m.needsUpdate = true;
       });
       this.vomitoryMeshes.forEach(m => {
-        m.material.emissiveIntensity = on ? 1.2 : 0.2;
-        m.scale.set(on ? 1.25 : 1, 1, on ? 1.25 : 1);
+        m.material.emissiveIntensity = on ? 1.4 : 0.25;
+        m.scale.set(on ? 1.3 : 1, 1, on ? 1.3 : 1);
       });
       if (this.roofGroup) this.roofGroup.visible = this.showRoof && !on;
+      if (this.facadeGroup) this.facadeGroup.visible = !on;
     },
 
-    /* ---------------- Campo de Futebol ---------------- */
+    /* ---------------- Texturas Procedurais ---------------- */
     _fieldTexture() {
       const c = document.createElement('canvas');
       c.width = 1024; c.height = 1536;
       const ctx = c.getContext('2d');
 
-      // Listras de grama
-      const stripes = 14;
+      // Listras de corte do gramado híbrido
+      const stripes = 18;
       const sh = c.height / stripes;
       for (let i = 0; i < stripes; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#169445';
+        ctx.fillStyle = i % 2 === 0 ? '#15803d' : '#189143';
         ctx.fillRect(0, i * sh, c.width, sh);
       }
+      // Micro-ruído sutil para textura natural de grama
+      ctx.fillStyle = 'rgba(0,0,0,0.035)';
+      for (let i = 0; i < 6000; i++) {
+        ctx.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+      }
 
-      // Linhas FIFA proporcionais (68m x 105m)
       const padX = 48, padY = 48;
       const fw = c.width - padX * 2;
       const fh = c.height - padY * 2;
       const sx = fw / 68, sy = fh / 105;
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
       ctx.lineWidth = 6;
       ctx.strokeRect(padX, padY, fw, fh);
 
@@ -181,19 +235,16 @@
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(c.width / 2, midY, 6, 0, Math.PI * 2); ctx.fill();
 
-      // Áreas (Norte e Sul)
+      // Áreas e arcos de escanteio
       const drawBox = (top) => {
         const y0 = top ? padY : padY + fh;
         const dir = top ? 1 : -1;
-        // Grande área (40.32m x 16.5m)
         const gw = 40.32 * sx, gh = 16.5 * sy;
         ctx.strokeRect(c.width / 2 - gw / 2, top ? y0 : y0 - gh, gw, gh);
-        // Pequena área (18.32m x 5.5m)
         const pw = 18.32 * sx, ph = 5.5 * sy;
         ctx.strokeRect(c.width / 2 - pw / 2, top ? y0 : y0 - ph, pw, ph);
-        // Marca do pênalti (11m) e meia-lua
         const penY = y0 + dir * 11 * sy;
-        ctx.beginPath(); ctx.arc(c.width / 2, penY, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(c.width / 2, penY, 4.5, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath();
         ctx.arc(c.width / 2, penY, 9.15 * sx, top ? 0.65 : Math.PI + 0.65, top ? Math.PI - 0.65 : Math.PI * 2 - 0.65);
         ctx.stroke();
@@ -201,67 +252,152 @@
       drawBox(true);
       drawBox(false);
 
+      // Arcos de escanteio (1m)
+      [[padX, padY, 0, Math.PI / 2], [padX + fw, padY, Math.PI / 2, Math.PI],
+       [padX + fw, padY + fh, Math.PI, Math.PI * 1.5], [padX, padY + fh, Math.PI * 1.5, Math.PI * 2]].forEach(([x, y, a1, a2]) => {
+        ctx.beginPath(); ctx.arc(x, y, 1.4 * sx, a1, a2); ctx.stroke();
+      });
+
       const tex = new global.THREE.CanvasTexture(c);
       tex.anisotropy = 8;
       return tex;
     },
 
-    _buildField() {
+    _ribbonTexture(text) {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#071224';
+      ctx.fillRect(0, 0, 1024, 64);
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(0, 0, 1024, 5);
+      ctx.fillRect(0, 59, 1024, 5);
+      ctx.font = 'bold 28px Inter, Segoe UI, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.textBaseline = 'middle';
+      for (let x = 20; x < 1024; x += 340) {
+        ctx.fillText(text, x, 33);
+      }
+      const tex = new global.THREE.CanvasTexture(c);
+      tex.wrapS = global.THREE.RepeatWrapping;
+      tex.repeat.set(3, 1);
+      return tex;
+    },
+
+    _scoreboardTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 256;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 512, 256);
+      g.addColorStop(0, '#091428'); g.addColorStop(1, '#0f2744');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 256);
+      ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 6; ctx.strokeRect(8, 8, 496, 240);
+      ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 24px Inter, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('ARENA TECH · FINAL DO CAMPEONATO', 256, 48);
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 72px Inter, sans-serif';
+      ctx.fillText('ATC  0 : 0  VIS', 256, 145);
+      ctx.fillStyle = '#f59e0b'; ctx.font = 'bold 26px Inter, sans-serif';
+      ctx.fillText('MATCHDAY LIVE · 16:00', 256, 208);
+      return new global.THREE.CanvasTexture(c);
+    },
+
+    /* ---------------- Campo & Pitchside ---------------- */
+    _buildFieldAndPitchside() {
       const THREE = global.THREE;
-      // Piso externo / área técnica
+      // Piso técnico/campo
       const base = new THREE.Mesh(
-        new THREE.BoxGeometry(156, 1.2, 184),
+        new THREE.BoxGeometry(110, 1.2, 148),
         new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 })
       );
-      base.position.y = -0.65;
+      base.position.y = -0.64;
       base.receiveShadow = true;
       this.scene.add(base);
 
-      // Tapete verde ao redor das linhas
+      // Zona de escape sintética verde-escura ao redor das linhas
       const apron = new THREE.Mesh(
-        new THREE.PlaneGeometry(76, 114),
-        new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.95 })
+        new THREE.PlaneGeometry(78, 117),
+        new THREE.MeshStandardMaterial({ color: 0x114225, roughness: 0.95 })
       );
       apron.rotation.x = -Math.PI / 2;
       apron.position.y = 0.01;
       apron.receiveShadow = true;
       this.scene.add(apron);
 
-      // Gramado oficial (68m x 105m + margens)
+      // Gramado oficial
       const pitch = new THREE.Mesh(
         new THREE.PlaneGeometry(72, 110),
-        new THREE.MeshStandardMaterial({ map: this._fieldTexture(), roughness: 0.85 })
+        new THREE.MeshStandardMaterial({ map: this._fieldTexture(), roughness: 0.82 })
       );
       pitch.rotation.x = -Math.PI / 2;
       pitch.position.y = 0.03;
       pitch.receiveShadow = true;
       this.scene.add(pitch);
 
-      // Traves (Norte z = -52.5, Sul z = +52.5)
-      const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.3 });
-      const netMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, wireframe: true, transparent: true, opacity: 0.25 });
+      // Traves realistas + rede + suporte traseiro
+      const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.45, roughness: 0.25 });
+      const netMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, wireframe: true, transparent: true, opacity: 0.28 });
       [-52.5, 52.5].forEach(z => {
         const dir = z < 0 ? -1 : 1;
         const g = new THREE.Group();
-        const postGeo = new THREE.CylinderGeometry(0.12, 0.12, 2.44, 8);
+        const postGeo = new THREE.CylinderGeometry(0.11, 0.11, 2.44, 10);
         [-3.66, 3.66].forEach(x => {
-          const p = new THREE.Mesh(postGeo, postMat);
-          p.position.set(x, 1.22, z);
-          g.add(p);
+          const p = new THREE.Mesh(postGeo, postMat); p.position.set(x, 1.22, z); p.castShadow = true; g.add(p);
+          const back = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), postMat);
+          back.rotation.x = Math.PI / 2; back.position.set(x, 0.08, z + dir * 1.1); g.add(back);
         });
-        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 7.44, 8), postMat);
-        bar.rotation.z = Math.PI / 2;
-        bar.position.set(0, 2.44, z);
-        g.add(bar);
-
-        const net = new THREE.Mesh(new THREE.BoxGeometry(7.32, 2.44, 2.0), netMat);
-        net.position.set(0, 1.22, z + dir * 1.0);
-        g.add(net);
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 7.44, 10), postMat);
+        bar.rotation.z = Math.PI / 2; bar.position.set(0, 2.44, z); bar.castShadow = true; g.add(bar);
+        const net = new THREE.Mesh(new THREE.BoxGeometry(7.32, 2.44, 2.1), netMat);
+        net.position.set(0, 1.22, z + dir * 1.05); g.add(net);
         this.scene.add(g);
+      });
+
+      // Bandeirinhas de escanteio
+      const flagPoleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc });
+      const flagMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.3, side: THREE.DoubleSide });
+      [[-34, -52.5], [34, -52.5], [-34, 52.5], [34, 52.5]].forEach(([x, z]) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6), flagPoleMat);
+        pole.position.set(x, 0.75, z);
+        const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.35), flagMat);
+        cloth.position.set(x + 0.28, 1.32, z);
+        this.scene.add(pole, cloth);
+      });
+
+      // Placas de publicidade LED ao redor do campo
+      const ribTex = this._ribbonTexture('ARENA TECH · MATCHDAY');
+      const ribMat = new THREE.MeshStandardMaterial({
+        map: ribTex, emissiveMap: ribTex, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.85, roughness: 0.3
+      });
+      const ribbons = [
+        [74, 1.0, 0.35, 0, 0.5, -56.5, 0],
+        [74, 1.0, 0.35, 0, 0.5, 56.5, Math.PI],
+        [110, 1.0, 0.35, -38.5, 0.5, 0, Math.PI / 2],
+        [110, 1.0, 0.35, 38.5, 0.5, 0, -Math.PI / 2]
+      ];
+      ribbons.forEach(([w, h, d, x, y, z, ry]) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ribMat);
+        m.position.set(x, y, z); m.rotation.y = ry;
+        this.scene.add(m);
+        this.ledMeshes.push(m);
+      });
+
+      // Bancos de Reservas (Dugouts) na lateral Oeste
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32, roughness: 0.1, metalness: 0.2 });
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 });
+      [-14, 14].forEach(z => {
+        const dg = new THREE.Group();
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 11), glassMat);
+        roof.position.set(-40.5, 2.35, z);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.3, 11), glassMat);
+        back.position.set(-41.7, 1.2, z);
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.65, 10), frameMat);
+        bench.position.set(-40.8, 0.35, z);
+        dg.add(roof, back, bench);
+        this.scene.add(dg);
       });
     },
 
-    /* ---------------- Arquibancadas e Estrutura ---------------- */
+    /* ---------------- Arquibancadas & Engenharia ---------------- */
     _seatTransform(sec, E, row, col) {
       const isEnd = sec.side === 'north' || sec.side === 'south';
       const dir = (sec.side === 'north' || sec.side === 'west') ? -1 : 1;
@@ -271,26 +407,25 @@
       const span = isEnd ? 64 : 96;
       const pitch = span / sec.seatsPerRow;
       const lat = (col - (sec.seatsPerRow - 1) / 2) * pitch;
-      if (isEnd) {
-        return { x: lat, y, z: dir * dist, rotY: dir < 0 ? 0 : Math.PI, pitch };
-      }
+      if (isEnd) return { x: lat, y, z: dir * dist, rotY: dir < 0 ? 0 : Math.PI, pitch };
       return { x: dir * dist, y, z: lat, rotY: dir < 0 ? Math.PI / 2 : -Math.PI / 2, pitch };
     },
 
     _buildStadiumStructure(stadium, E) {
       const THREE = global.THREE;
+      const railGlass = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.25, roughness: 0.1 });
+
       stadium.forEach(sec => {
         const isEnd = sec.side === 'north' || sec.side === 'south';
         const dir = (sec.side === 'north' || sec.side === 'west') ? -1 : 1;
         const toCenter = isEnd ? E.fieldLength / 2 : E.fieldWidth / 2;
         const span = isEnd ? 68 : 100;
-        const standMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.1 });
+        const standMat = new THREE.MeshStandardMaterial({ color: 0x1a2436, roughness: 0.85, metalness: 0.12 });
         this.standMaterials.push(standMat);
 
         const group = new THREE.Group();
         const colHex = parseInt(sec.color.replace('#', ''), 16);
 
-        // Degraus reais da arquibancada
         for (let r = 0; r < sec.rows; r++) {
           const dist = toCenter + sec.firstRowDist + r * sec.tread;
           const h = sec.firstRowHeight + r * sec.riser;
@@ -306,55 +441,67 @@
           this.sectorMeshes.push(step);
         }
 
-        // Faixa de identidade com a cor do setor na mureta frontal
+        // Mureta frontal com faixa de cor + guarda-corpo de vidro temperado
         const frontDist = toCenter + sec.firstRowDist - sec.tread * 0.55;
-        const stripeGeo = isEnd
-          ? new THREE.BoxGeometry(span, 0.45, 0.3)
-          : new THREE.BoxGeometry(0.3, 0.45, span);
-        const stripeMat = new THREE.MeshStandardMaterial({ color: colHex, emissive: colHex, emissiveIntensity: 0.25 });
+        const stripeGeo = isEnd ? new THREE.BoxGeometry(span, 0.45, 0.3) : new THREE.BoxGeometry(0.3, 0.45, span);
+        const stripeMat = new THREE.MeshStandardMaterial({ color: colHex, emissive: colHex, emissiveIntensity: 0.3 });
         const stripe = new THREE.Mesh(stripeGeo, stripeMat);
-        stripe.position.set(isEnd ? 0 : dir * frontDist, sec.firstRowHeight + 0.25, isEnd ? dir * frontDist : 0);
+        stripe.position.set(isEnd ? 0 : dir * frontDist, sec.firstRowHeight + 0.22, isEnd ? dir * frontDist : 0);
         group.add(stripe);
 
-        // Barra de alerta (>90% de ocupação) no topo do setor
+        const glassGeo = isEnd ? new THREE.BoxGeometry(span, 0.85, 0.08) : new THREE.BoxGeometry(0.08, 0.85, span);
+        const glass = new THREE.Mesh(glassGeo, railGlass);
+        glass.position.set(isEnd ? 0 : dir * frontDist, sec.firstRowHeight + 0.85, isEnd ? dir * frontDist : 0);
+        group.add(glass);
+
+        // Camarotes envidraçados no topo do setor Oeste VIP
+        if (sec.id === 'oeste') {
+          const backDist = toCenter + sec.firstRowDist + sec.rows * sec.tread + 1.8;
+          const topH = sec.firstRowHeight + sec.rows * sec.riser;
+          const box = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, span * 0.92),
+            new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xd97706, emissiveIntensity: 0.35, transparent: true, opacity: 0.55 }));
+          box.position.set(dir * backDist, topH + 1.8, 0);
+          group.add(box);
+          this.ledMeshes.push(box);
+        }
+
+        // Barra de alerta (>90%)
         const backDist = toCenter + sec.firstRowDist + (sec.rows - 0.5) * sec.tread;
         const topH = sec.firstRowHeight + sec.rows * sec.riser;
-        const alertGeo = isEnd ? new THREE.BoxGeometry(span, 0.4, 0.4) : new THREE.BoxGeometry(0.4, 0.4, span);
-        const alertMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.0 });
-        const alertMesh = new THREE.Mesh(alertGeo, alertMat);
-        alertMesh.position.set(isEnd ? 0 : dir * backDist, topH + 0.8, isEnd ? dir * backDist : 0);
+        const alertGeo = isEnd ? new THREE.BoxGeometry(span, 0.45, 0.45) : new THREE.BoxGeometry(0.45, 0.45, span);
+        const alertMesh = new THREE.Mesh(alertGeo, new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.0 }));
+        alertMesh.position.set(isEnd ? 0 : dir * backDist, topH + 1.0, isEnd ? dir * backDist : 0);
         group.add(alertMesh);
         this.alertRings[sec.id] = alertMesh;
 
-        // Vomitórios (escadas de acesso/evacuação)
+        // Vomitórios (escadas de evacuação)
         const block = Math.ceil(sec.seatsPerRow / sec.vomitories.count);
-        const vomMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.2 });
+        const vomMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.25 });
         const depth = sec.rows * sec.tread;
         const midDist = toCenter + sec.firstRowDist + depth / 2 - sec.tread / 2;
         const slope = Math.atan2(sec.rows * sec.riser, depth);
         const slopeLen = Math.hypot(depth, sec.rows * sec.riser);
 
         for (let i = 1; i < sec.vomitories.count; i++) {
-          const colIdx = i * block - 0.5;
-          const t = this._seatTransform(sec, E, 0, colIdx);
+          const t = this._seatTransform(sec, E, 0, i * block - 0.5);
           const vomGeo = isEnd
             ? new THREE.BoxGeometry(sec.vomitories.width * 0.65, 0.18, slopeLen)
             : new THREE.BoxGeometry(slopeLen, 0.18, sec.vomitories.width * 0.65);
           const vom = new THREE.Mesh(vomGeo, vomMat);
           const midY = sec.firstRowHeight + (sec.rows * sec.riser) / 2;
-          vom.position.set(isEnd ? t.x : dir * midDist, midY + 0.12, isEnd ? dir * midDist : t.z);
+          vom.position.set(isEnd ? t.x : dir * midDist, midY + 0.14, isEnd ? dir * midDist : t.z);
           if (isEnd) vom.rotation.x = dir < 0 ? slope : -slope;
           else vom.rotation.z = dir < 0 ? -slope : slope;
           group.add(vom);
           this.vomitoryMeshes.push(vom);
         }
 
-        // Pilares de obstrução (ex: Setor Sul)
+        // Pilares de obstrução (Setor Sul)
         if (sec.pillars && sec.pillars.length) {
-          const pillarMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 });
+          const pillarMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 });
           sec.pillars.forEach(pCol => {
             const pPos = this._seatTransform(sec, E, Math.floor(sec.rows * 0.35), pCol);
-            const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 22, 12), pillarMat);
+            const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 22, 12), pillarMat);
             cyl.position.set(pPos.x, pPos.y + 11, pPos.z);
             cyl.castShadow = true;
             group.add(cyl);
@@ -365,14 +512,105 @@
       });
     },
 
-    /* ---------------- Assentos 3D (InstancedMesh) ---------------- */
+    /* ---------------- Bowl Fechado, Fachada & Telões ---------------- */
+    _buildExteriorFacadeAndCorners() {
+      const THREE = global.THREE;
+      this.facadeGroup = new THREE.Group();
+
+      // Podium externo (anel de concreto ao redor de toda a arena, topo abaixo do gramado)
+      const podium = new THREE.Mesh(
+        new THREE.CylinderGeometry(94, 98, 2.2, 48),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 })
+      );
+      podium.scale.set(0.86, 1, 1.12);
+      podium.position.y = -1.14;
+      podium.receiveShadow = true;
+      this.facadeGroup.add(podium);
+
+      // Envoltória translúcida iluminada + costelas estruturais ao redor da arena
+      const shellMat = new THREE.MeshStandardMaterial({
+        color: 0x0e7490, emissive: 0x083344, emissiveIntensity: 0.45,
+        transparent: true, opacity: 0.52, roughness: 0.3, metalness: 0.4, side: THREE.DoubleSide
+      });
+      const ribMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.3 });
+
+      const segments = 48;
+      const rx = 68, rz = 90;
+      for (let i = 0; i < segments; i++) {
+        const a = (i / segments) * Math.PI * 2;
+        const x = Math.cos(a) * rx;
+        const z = Math.sin(a) * rz;
+        // Costela metálica vertical inclinada (estética moderna)
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.9, 17.5, 1.4), ribMat);
+        rib.position.set(x, 8.2, z);
+        rib.lookAt(0, 8.2, 0);
+        rib.castShadow = true;
+        this.facadeGroup.add(rib);
+
+        // Painel translúcido entre as costelas
+        const aNext = ((i + 0.5) / segments) * Math.PI * 2;
+        const px = Math.cos(aNext) * (rx - 0.5);
+        const pz = Math.sin(aNext) * (rz - 0.5);
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(10.5, 14.5, 0.35), shellMat);
+        panel.position.set(px, 7.6, pz);
+        panel.lookAt(0, 7.6, 0);
+        this.facadeGroup.add(panel);
+      }
+
+      // 2 Telões Gigantes (Scoreboards) atrás dos gols Norte e Sul
+      const sbTex = this._scoreboardTexture();
+      const sbMat = new THREE.MeshStandardMaterial({
+        map: sbTex, emissiveMap: sbTex, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.75
+      });
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 });
+      [-74, 74].forEach(z => {
+        const sb = new THREE.Group();
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(19, 9.6, 0.8), frameMat);
+        const screen = new THREE.Mesh(new THREE.PlaneGeometry(18, 8.8), sbMat);
+        screen.position.z = z < 0 ? 0.45 : -0.45;
+        if (z > 0) screen.rotation.y = Math.PI;
+        sb.add(frame, screen);
+        sb.position.set(0, 14.5, z);
+        this.facadeGroup.add(sb);
+        this.ledMeshes.push(screen);
+      });
+
+      this.scene.add(this.facadeGroup);
+    },
+
+    /* ---------------- Cadeiras Realistas em L (InstancedMesh) ---------------- */
+    _buildChairGeometry() {
+      const THREE = global.THREE;
+      // Combina assento horizontal + encosto inclinado em uma única BufferGeometry
+      const seatBox = new THREE.BoxGeometry(1.12, 0.22, 0.92);
+      seatBox.translate(0, 0.25, 0.05);
+      const backBox = new THREE.BoxGeometry(1.12, 0.78, 0.20);
+      backBox.rotateX(-0.14);
+      backBox.translate(0, 0.65, -0.36);
+
+      const g1 = seatBox.toNonIndexed();
+      const g2 = backBox.toNonIndexed();
+      const p1 = g1.attributes.position.array, p2 = g2.attributes.position.array;
+      const n1 = g1.attributes.normal.array, n2 = g2.attributes.normal.array;
+
+      const pos = new Float32Array(p1.length + p2.length);
+      pos.set(p1, 0); pos.set(p2, p1.length);
+      const norm = new Float32Array(n1.length + n2.length);
+      norm.set(n1, 0); norm.set(n2, n1.length);
+
+      const merged = new THREE.BufferGeometry();
+      merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+      return merged;
+    },
+
     _buildSeats(stadium, E) {
       const THREE = global.THREE;
       let total = 0;
       stadium.forEach(s => { total += s.seats.length; });
 
-      const geo = new THREE.BoxGeometry(1.15, 0.85, 1.05);
-      const mat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.1 });
+      const geo = this._buildChairGeometry();
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.12 });
       this.seatMesh = new THREE.InstancedMesh(geo, mat, total);
       this.seatMesh.castShadow = true;
       this.seatMesh.receiveShadow = true;
@@ -382,7 +620,7 @@
       stadium.forEach(sec => {
         sec.seats.forEach(seat => {
           const tr = this._seatTransform(sec, E, seat.row, seat.col);
-          const pos = new THREE.Vector3(tr.x, tr.y + 0.48, tr.z);
+          const pos = new THREE.Vector3(tr.x, tr.y + 0.05, tr.z);
           dummy.position.copy(pos);
           dummy.rotation.set(0, tr.rotY, 0);
           dummy.scale.set(1, 1, 1);
@@ -398,46 +636,72 @@
       this.scene.add(this.seatMesh);
     },
 
-    /* ---------------- Cobertura & Torres ---------------- */
-    _buildRoofAndTowers() {
+    /* ---------------- Cobertura Cantilever Contínua ---------------- */
+    _buildCantileverRoof() {
       const THREE = global.THREE;
       this.roofGroup = new THREE.Group();
-      const roofMat = new THREE.MeshStandardMaterial({
-        color: 0x334155, transparent: true, opacity: 0.55, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide
-      });
-      const beamMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.3 });
 
-      const panels = [
-        { w: 72, d: 14, x: 0, y: 19, z: -68, rx: 0.18, rz: 0 },
-        { w: 72, d: 14, x: 0, y: 19, z: 68, rx: -0.18, rz: 0 },
-        { w: 14, d: 104, x: -48, y: 19, z: 0, rx: 0, rz: -0.18 },
-        { w: 14, d: 104, x: 48, y: 19, z: 0, rx: 0, rz: 0.18 }
-      ];
-      panels.forEach(p => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(p.w, 0.35, p.d), roofMat);
-        m.position.set(p.x, p.y, p.z);
-        m.rotation.set(p.rx, 0, p.rz);
-        this.roofGroup.add(m);
+      const outerMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b, roughness: 0.5, metalness: 0.6, side: THREE.DoubleSide
       });
-
-      // 4 Torres de Holofotes
-      const corners = [[-48, -66], [48, -66], [-48, 66], [48, 66]];
-      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-      corners.forEach(([x, z]) => {
-        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.9, 42, 8), beamMat);
-        mast.position.set(x, 21, z);
-        this.roofGroup.add(mast);
-
-        const head = new THREE.Mesh(new THREE.BoxGeometry(5, 2.2, 1.2), bulbMat);
-        head.position.set(x, 42, z);
-        head.lookAt(0, 0, 0);
-        this.roofGroup.add(head);
+      const innerMat = new THREE.MeshStandardMaterial({
+        color: 0x94a3b8, transparent: true, opacity: 0.34, roughness: 0.25, metalness: 0.3, side: THREE.DoubleSide
       });
+      const trussMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.75, roughness: 0.3 });
+      const ledRingMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+
+      const segs = 48;
+      const rxOut = 69, rzOut = 91;
+      const rxMid = 52, rzMid = 70;
+      const rxIn = 39, rzIn = 56;
+
+      for (let i = 0; i < segs; i++) {
+        const a1 = (i / segs) * Math.PI * 2;
+        const a2 = ((i + 1) / segs) * Math.PI * 2;
+        const am = (a1 + a2) / 2;
+
+        // Treliça radial de aço
+        const x1 = Math.cos(a1) * rxOut, z1 = Math.sin(a1) * rzOut;
+        const x2 = Math.cos(a1) * rxIn, z2 = Math.sin(a1) * rzIn;
+        const len = Math.hypot(x1 - x2, z1 - z2);
+        const truss = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, len), trussMat);
+        truss.position.set((x1 + x2) / 2, 19.6, (z1 + z2) / 2);
+        truss.lookAt(x2, 20.6, z2);
+        this.roofGroup.add(truss);
+
+        // Anel opaco externo
+        const mxOut = Math.cos(am) * ((rxOut + rxMid) / 2);
+        const mzOut = Math.sin(am) * ((rzOut + rzMid) / 2);
+        const wSeg = Math.hypot(Math.cos(a2) * rxOut - x1, Math.sin(a2) * rzOut - z1) * 1.04;
+        const dOut = Math.hypot(Math.cos(am) * (rxOut - rxMid), Math.sin(am) * (rzOut - rzMid));
+        const pOut = new THREE.Mesh(new THREE.BoxGeometry(wSeg, 0.28, dOut), outerMat);
+        pOut.position.set(mxOut, 19.0, mzOut);
+        pOut.lookAt(0, 21.5, 0);
+        this.roofGroup.add(pOut);
+
+        // Borda interna translúcida (membrana PTFE)
+        const mxIn = Math.cos(am) * ((rxMid + rxIn) / 2);
+        const mzIn = Math.sin(am) * ((rzMid + rzIn) / 2);
+        const wIn = wSeg * 0.78;
+        const dIn = Math.hypot(Math.cos(am) * (rxMid - rxIn), Math.sin(am) * (rzMid - rzIn));
+        const pIn = new THREE.Mesh(new THREE.BoxGeometry(wIn, 0.16, dIn), innerMat);
+        pIn.position.set(mxIn, 20.4, mzIn);
+        pIn.lookAt(0, 22.0, 0);
+        this.roofGroup.add(pIn);
+
+        // Faixa de refletores LED no anel interno
+        if (i % 2 === 0) {
+          const led = new THREE.Mesh(new THREE.BoxGeometry(wIn * 0.7, 0.25, 0.6), ledRingMat);
+          led.position.set(Math.cos(am) * rxIn, 20.8, Math.sin(am) * rzIn);
+          led.lookAt(0, 0, 0);
+          this.roofGroup.add(led);
+        }
+      }
 
       this.scene.add(this.roofGroup);
     },
 
-    /* ---------------- Sincronização com estado do App ---------------- */
+    /* ---------------- Sincronização ---------------- */
     syncState(stadium, cart, E) {
       if (!this.ready) return;
       const THREE = global.THREE;
@@ -460,7 +724,7 @@
         this.seatMesh.setColorAt(i, color);
 
         const lift = selected ? 0.35 : hovered && s.status !== 'occupied' ? 0.2 : 0;
-        const sc = selected ? 1.28 : hovered && s.status !== 'occupied' ? 1.18 : 1;
+        const sc = selected ? 1.26 : hovered && s.status !== 'occupied' ? 1.15 : 1;
         dummy.position.set(rec.pos.x, rec.pos.y + lift, rec.pos.z);
         dummy.rotation.set(0, rec.rotY, 0);
         dummy.scale.set(sc, sc, sc);
@@ -470,7 +734,6 @@
       this.seatMesh.instanceColor.needsUpdate = true;
       this.seatMesh.instanceMatrix.needsUpdate = true;
 
-      // Atualiza alertas de densidade (>90%) nos setores
       stadium.forEach(sec => {
         const occ = sec.seats.filter(x => x.status === 'occupied').length;
         const ring = this.alertRings[sec.id];
@@ -478,33 +741,33 @@
       });
     },
 
-    /* ---------------- Câmera Animada ---------------- */
+    /* ---------------- Câmera ---------------- */
     focusPreset(preset, arg) {
       if (!this.ready) return;
       const THREE = global.THREE;
       let toPos, toTarget;
 
       if (preset === 'overview') {
-        toPos = new THREE.Vector3(95, 76, 108);
+        toPos = new THREE.Vector3(84, 88, 102);
         toTarget = new THREE.Vector3(0, 2, 0);
       } else if (preset === 'field') {
-        toPos = new THREE.Vector3(0, 2.2, 42);
-        toTarget = new THREE.Vector3(0, 1.5, -20);
+        toPos = new THREE.Vector3(0, 2.0, 44);
+        toTarget = new THREE.Vector3(0, 3.0, -25);
       } else if (preset === 'sector') {
         const map = {
-          norte: [[0, 32, -16], [0, 4, -64]],
-          sul:   [[0, 32, 16], [0, 4, 64]],
-          leste: [[10, 32, 0], [44, 4, 0]],
-          oeste: [[-10, 32, 0], [-44, 4, 0]]
+          norte: [[0, 30, -14], [0, 4, -64]],
+          sul:   [[0, 30, 14], [0, 4, 64]],
+          leste: [[10, 30, 0], [44, 4, 0]],
+          oeste: [[-10, 30, 0], [-44, 4, 0]]
         };
-        const p = map[arg] || [[95, 76, 108], [0, 2, 0]];
+        const p = map[arg] || [[102, 74, 118], [0, 2, 0]];
         toPos = new THREE.Vector3(...p[0]);
         toTarget = new THREE.Vector3(...p[1]);
       } else if (preset === 'seat') {
         const idx = this.seatIndexById[arg];
         if (idx == null) return;
         const rec = this.seatRecords[idx];
-        toPos = new THREE.Vector3(rec.pos.x, rec.pos.y + 0.9, rec.pos.z);
+        toPos = new THREE.Vector3(rec.pos.x, rec.pos.y + 1.2, rec.pos.z);
         toTarget = new THREE.Vector3(0, 0.5, 0);
       } else return;
 
@@ -527,12 +790,12 @@
       this.renderer.setSize(w, h, false);
     },
 
-    /* ---------------- Eventos de Mouse / Raycasting ---------------- */
+    /* ---------------- Raycasting & Eventos ---------------- */
     _bindEvents() {
       let downPos = null;
       this.canvas.addEventListener('pointerdown', e => {
         downPos = { x: e.clientX, y: e.clientY };
-        this.camAnim = null; // usuário assumiu o controle
+        this.camAnim = null;
       });
 
       this.canvas.addEventListener('pointermove', e => {
@@ -553,7 +816,7 @@
         if (!downPos) return;
         const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
         downPos = null;
-        if (dist > 6) return; // foi rotação, não clique
+        if (dist > 6) return;
 
         const rect = this.canvas.getBoundingClientRect();
         this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -625,10 +888,8 @@
       this.tooltip.innerHTML = html;
       this.tooltip.classList.remove('hidden');
       const wrapW = this.canvas.clientWidth;
-      const left = Math.min(px + 14, wrapW - 195);
-      const top = Math.max(py - 12, 10);
-      this.tooltip.style.left = left + 'px';
-      this.tooltip.style.top = top + 'px';
+      this.tooltip.style.left = Math.min(px + 14, wrapW - 195) + 'px';
+      this.tooltip.style.top = Math.max(py - 12, 10) + 'px';
     },
 
     _animate() {
@@ -640,7 +901,6 @@
         this.controls.target.lerpVectors(this.camAnim.fromTarget, this.camAnim.toTarget, k);
         if (this.camAnim.t >= 1) this.camAnim = null;
       }
-      // Pulso suave nos anéis de alerta (>90%)
       const pulse = 0.55 + 0.45 * Math.sin(performance.now() * 0.005);
       Object.values(this.alertRings).forEach(r => {
         if (r.material.opacity > 0) r.material.opacity = pulse;
