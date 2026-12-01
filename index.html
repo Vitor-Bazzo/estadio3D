@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arena Tech · Ingressos + Engenharia de Arquibancadas</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">AT</span>
+      <div>
+        <h1>Arena Tech</h1>
+        <p>Matchday Premium · Final do Campeonato · 13/12 · 16h00</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnXray" class="btn btn-ghost" aria-pressed="false"><i data-lucide="scan-line"></i> Raio-X de Engenharia</button>
+      <button id="btnReset" class="btn btn-ghost" title="Restaura a ocupação inicial"><i data-lucide="rotate-ccw"></i> Resetar estádio</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="map-panel card">
+      <div class="panel-head">
+        <div>
+          <h2 id="mapTitle">Visão geral do estádio</h2>
+          <p id="mapSubtitle" class="muted">Arraste para rotacionar, use o scroll para zoom e clique em um setor ou assento.</p>
+        </div>
+        <div class="panel-controls">
+          <div class="view-switch" id="viewSwitch" role="group" aria-label="Modo de visualização">
+            <button id="btnMode3d" class="btn btn-sm active" type="button"><i data-lucide="box"></i> 3D</button>
+            <button id="btnMode2d" class="btn btn-sm" type="button"><i data-lucide="map"></i> 2D</button>
+          </div>
+          <button id="btnBack" class="btn btn-ghost hidden"><i data-lucide="arrow-left"></i> Voltar ao estádio</button>
+        </div>
+      </div>
+
+      <div id="overview" class="view">
+        <div id="stage3dWrap" class="stage3d-wrap">
+          <canvas id="stadium3dCanvas" aria-label="Modelo 3D interativo do estádio"></canvas>
+          <div id="tooltip3d" class="tooltip3d hidden"></div>
+          <div class="hud3d-top">
+            <span class="hud-pill"><i data-lucide="move-3d"></i> Arraste: rotacionar · Scroll: zoom · Botão direito: mover</span>
+          </div>
+          <div class="hud3d-bottom">
+            <button class="btn btn-sm" data-cam="overview" title="Visão aérea geral"><i data-lucide="globe"></i> Aérea</button>
+            <button class="btn btn-sm" data-cam="field" title="Nível do gramado"><i data-lucide="goal"></i> Gramado</button>
+            <button class="btn btn-sm" id="btnAutoRotate" aria-pressed="false" title="Girar automaticamente"><i data-lucide="refresh-cw"></i> Auto-giro</button>
+            <button class="btn btn-sm" id="btnLighting" aria-pressed="true" title="Alternar dia/noite"><i data-lucide="moon"></i> Noturno</button>
+            <button class="btn btn-sm" id="btnRoof" aria-pressed="true" title="Mostrar/ocultar cobertura"><i data-lucide="umbrella"></i> Cobertura</button>
+          </div>
+        </div>
+        <svg id="stadiumSvg" class="hidden" viewBox="0 0 800 560" role="img" aria-label="Planta do estádio"></svg>
+        <div id="sectorCards" class="sector-cards"></div>
+      </div>
+
+      <div id="seatView" class="view hidden">
+        <div class="legend">
+          <span><i class="dot available"></i>Disponível</span>
+          <span><i class="dot selected"></i>Selecionado</span>
+          <span><i class="dot occupied"></i>Ocupado</span>
+          <span><i class="dot pcd"></i>Acessível / PCD</span>
+          <span><i class="dot pillar"></i>Pilar (obstrução)</span>
+        </div>
+        <div class="field-strip" id="fieldStrip">CAMPO</div>
+        <div id="seatGrid" class="seat-grid"></div>
+        <div id="isoPanel" class="iso-panel">
+          <div class="iso-empty muted"><i data-lucide="eye"></i> Passe o mouse sobre um assento para ver a isóptica.</div>
+        </div>
+      </div>
+
+      <div id="xrayPanel" class="xray hidden"></div>
+    </section>
+
+    <aside class="cart card">
+      <div class="panel-head">
+        <h2><i data-lucide="ticket"></i> Seu pedido</h2>
+        <span id="cartCount" class="badge">0</span>
+      </div>
+      <ul id="cartList" class="cart-list"></ul>
+      <div class="totals">
+        <div><span>Subtotal</span><strong id="subtotal">R$ 0,00</strong></div>
+        <div><span>Taxa de conveniência (10%)</span><strong id="fee">R$ 0,00</strong></div>
+        <div class="grand"><span>Total</span><strong id="total">R$ 0,00</strong></div>
+      </div>
+      <button id="btnCheckout" class="btn btn-primary" disabled><i data-lucide="credit-card"></i> Finalizar Compra</button>
+    </aside>
+  </main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-box card">
+      <div class="panel-head">
+        <h2 id="modalTitle">Ingresso Digital</h2>
+        <button id="btnCloseModal" class="btn btn-ghost" aria-label="Fechar"><i data-lucide="x"></i></button>
+      </div>
+      <div id="ticketBody" class="ticket-body"></div>
+      <div class="modal-actions">
+        <button id="btnCancel" class="btn btn-ghost">Voltar</button>
+        <button id="btnConfirm" class="btn btn-primary"><i data-lucide="check"></i> Confirmar pagamento</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="stadiumData.js"></script>
+  <script src="stadium3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
