@@ -33,10 +33,19 @@
     hoverIdx: -1,
     hoverSectorId: null,
     camAnim: null,
+    weatherMode: 'night',
     nightMode: true,
     showRoof: true,
     xrayMode: false,
     autoRotate: false,
+    tourActive: false,
+    tourTimer: null,
+    ribbonTex: null,
+    sbCanvas: null,
+    sbTex: null,
+    fireworks: [],
+    evacFlow: null,
+    goalTimer: 0,
     callbacks: {},
     canvas: null,
     tooltip: null,
@@ -158,16 +167,47 @@
     },
 
     setNightMode(isNight) {
-      this.nightMode = isNight;
+      this.setWeather(isNight ? 'night' : 'day');
+    },
+
+    setWeather(mode) {
+      this.weatherMode = mode;
+      this.nightMode = mode === 'night';
       if (!this.ready) return;
-      this.scene.background.setHex(isNight ? 0x050914 : 0x3b6fa0);
-      this.scene.fog.color.setHex(isNight ? 0x050914 : 0x4b83b8);
-      this.hemiLight.intensity = isNight ? 0.55 : 0.9;
-      this.ambientLight.intensity = isNight ? 0.45 : 0.75;
-      this.sunLight.intensity = isNight ? 0.75 : 1.55;
-      this.floodLights.forEach(l => { l.intensity = isNight ? 1.1 : 0.1; });
-      if (this.stars) this.stars.visible = isNight;
-      this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = isNight ? 1.0 : 0.45; });
+      if (mode === 'night') {
+        this.scene.background.setHex(0x050914);
+        this.scene.fog.color.setHex(0x050914);
+        this.hemiLight.intensity = 0.55;
+        this.ambientLight.intensity = 0.45;
+        this.sunLight.color.setHex(0xfffbeb);
+        this.sunLight.position.set(80, 120, 70);
+        this.sunLight.intensity = 0.75;
+        this.floodLights.forEach(l => { l.intensity = 1.65; });
+        if (this.stars) this.stars.visible = true;
+        this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = 1.0; });
+      } else if (mode === 'sunset') {
+        this.scene.background.setHex(0x7c2d12);
+        this.scene.fog.color.setHex(0x9a3412);
+        this.hemiLight.intensity = 0.75;
+        this.ambientLight.intensity = 0.6;
+        this.sunLight.color.setHex(0xfb923c);
+        this.sunLight.position.set(-140, 28, -60);
+        this.sunLight.intensity = 1.45;
+        this.floodLights.forEach(l => { l.intensity = 0.95; });
+        if (this.stars) this.stars.visible = false;
+        this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = 0.85; });
+      } else {
+        this.scene.background.setHex(0x3b6fa0);
+        this.scene.fog.color.setHex(0x4b83b8);
+        this.hemiLight.intensity = 0.95;
+        this.ambientLight.intensity = 0.75;
+        this.sunLight.color.setHex(0xfffbeb);
+        this.sunLight.position.set(80, 120, 70);
+        this.sunLight.intensity = 1.55;
+        this.floodLights.forEach(l => { l.intensity = 0.12; });
+        if (this.stars) this.stars.visible = false;
+        this.ledMeshes.forEach(m => { if (m.material) m.material.emissiveIntensity = 0.45; });
+      }
     },
 
     setRoofVisible(visible) {
@@ -281,24 +321,117 @@
       const tex = new global.THREE.CanvasTexture(c);
       tex.wrapS = global.THREE.RepeatWrapping;
       tex.repeat.set(3, 1);
+      this.ribbonTex = tex;
       return tex;
     },
 
     _scoreboardTexture() {
       const c = document.createElement('canvas');
       c.width = 512; c.height = 256;
-      const ctx = c.getContext('2d');
+      this.sbCanvas = c;
+      this.sbTex = new global.THREE.CanvasTexture(c);
+      this.updateScore(0, 0, false);
+      return this.sbTex;
+    },
+
+    updateScore(home, away, isGoal) {
+      if (!this.sbCanvas || !this.sbTex) return;
+      const ctx = this.sbCanvas.getContext('2d');
       const g = ctx.createLinearGradient(0, 0, 512, 256);
-      g.addColorStop(0, '#091428'); g.addColorStop(1, '#0f2744');
+      g.addColorStop(0, isGoal ? '#451a03' : '#091428');
+      g.addColorStop(1, isGoal ? '#7c2d12' : '#0f2744');
       ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 256);
-      ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 6; ctx.strokeRect(8, 8, 496, 240);
-      ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 24px Inter, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('ARENA TECH · FINAL DO CAMPEONATO', 256, 48);
-      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 72px Inter, sans-serif';
-      ctx.fillText('ATC  0 : 0  VIS', 256, 145);
+      ctx.strokeStyle = isGoal ? '#fbbf24' : '#22d3ee';
+      ctx.lineWidth = 8; ctx.strokeRect(8, 8, 496, 240);
+      ctx.fillStyle = isGoal ? '#fde047' : '#22d3ee';
+      ctx.font = 'bold 24px Inter, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(isGoal ? '★ GOOOOOL DA ARENA TECH! ★' : 'ARENA TECH · FINAL DO CAMPEONATO', 256, 48);
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 76px Inter, sans-serif';
+      ctx.fillText(`ATC  ${home} : ${away}  VIS`, 256, 148);
       ctx.fillStyle = '#f59e0b'; ctx.font = 'bold 26px Inter, sans-serif';
-      ctx.fillText('MATCHDAY LIVE · 16:00', 256, 208);
-      return new global.THREE.CanvasTexture(c);
+      ctx.fillText('MATCHDAY LIVE · 16:00', 256, 210);
+      this.sbTex.needsUpdate = true;
+    },
+
+    triggerGoal(home, away) {
+      if (!this.ready) return;
+      const THREE = global.THREE;
+      this.updateScore(home, away, true);
+      this.goalTimer = 3.2;
+      setTimeout(() => this.updateScore(home, away, false), 3200);
+
+      // Fogos de artifício 3D acima das arquibancadas Norte e Sul
+      const origins = [[0, 26, -64], [0, 26, 64], [-32, 24, -48], [32, 24, 48]];
+      const palette = [0xfbbf24, 0x22d3ee, 0xf97316, 0x4ade80];
+      origins.forEach(([ox, oy, oz], idx) => {
+        const count = 65;
+        const pos = new Float32Array(count * 3);
+        const vel = [];
+        for (let i = 0; i < count; i++) {
+          pos[i * 3] = ox; pos[i * 3 + 1] = oy; pos[i * 3 + 2] = oz;
+          const th = Math.random() * Math.PI * 2;
+          const ph = Math.random() * Math.PI;
+          const sp = 0.25 + Math.random() * 0.45;
+          vel.push(Math.sin(ph) * Math.cos(th) * sp, Math.abs(Math.cos(ph)) * sp + 0.15, Math.sin(ph) * Math.sin(th) * sp);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({ color: palette[idx % palette.length], size: 1.4, transparent: true, opacity: 1.0 });
+        const pts = new THREE.Points(geo, mat);
+        this.scene.add(pts);
+        this.fireworks.push({ pts, vel, life: 1.0 });
+      });
+    },
+
+    triggerEvacuation() {
+      if (!this.ready) return;
+      const THREE = global.THREE;
+      if (this.evacFlow) {
+        this.scene.remove(this.evacFlow.pts);
+        this.evacFlow = null;
+      }
+      // Partículas de torcedores fluindo das cadeiras em direção aos vomitórios externos
+      const sample = this.seatRecords.filter((_, i) => i % 4 === 0);
+      const pos = new Float32Array(sample.length * 3);
+      const dirs = [];
+      sample.forEach((rec, i) => {
+        pos[i * 3] = rec.pos.x;
+        pos[i * 3 + 1] = rec.pos.y + 0.8;
+        pos[i * 3 + 2] = rec.pos.z;
+        const s = rec.sector.side;
+        const dx = s === 'west' ? -0.22 : s === 'east' ? 0.22 : (Math.random() - 0.5) * 0.06;
+        const dz = s === 'north' ? -0.22 : s === 'south' ? 0.22 : (Math.random() - 0.5) * 0.06;
+        dirs.push(dx, 0.05, dz);
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({ color: 0x38bdf8, size: 1.15, transparent: true, opacity: 0.95 });
+      const pts = new THREE.Points(geo, mat);
+      this.scene.add(pts);
+      this.evacFlow = { pts, dirs, life: 1.0 };
+    },
+
+    setTour(on, onFinish) {
+      this.tourActive = on;
+      clearTimeout(this.tourTimer);
+      if (!on) return;
+      const steps = [
+        ['sector', 'norte'], ['sector', 'leste'], ['sector', 'sul'], ['sector', 'oeste'],
+        ['field', null], ['overview', null]
+      ];
+      let idx = 0;
+      const next = () => {
+        if (!this.tourActive) return;
+        if (idx >= steps.length) {
+          this.tourActive = false;
+          if (onFinish) onFinish();
+          return;
+        }
+        const [p, a] = steps[idx++];
+        this.focusPreset(p, a);
+        this.tourTimer = setTimeout(next, 2400);
+      };
+      next();
     },
 
     /* ---------------- Campo & Pitchside ---------------- */
@@ -796,6 +929,10 @@
       this.canvas.addEventListener('pointerdown', e => {
         downPos = { x: e.clientX, y: e.clientY };
         this.camAnim = null;
+        if (this.tourActive) {
+          this.setTour(false);
+          if (this.callbacks.onTourStop) this.callbacks.onTourStop();
+        }
       });
 
       this.canvas.addEventListener('pointermove', e => {
@@ -905,6 +1042,55 @@
       Object.values(this.alertRings).forEach(r => {
         if (r.material.opacity > 0) r.material.opacity = pulse;
       });
+
+      // Placas de publicidade LED deslizantes
+      if (this.ribbonTex) this.ribbonTex.offset.x += 0.0016;
+
+      // Efeito de pulso dos holofotes em comemoração de gol
+      if (this.goalTimer > 0) {
+        this.goalTimer = Math.max(0, this.goalTimer - 0.016);
+        const flash = 1.2 + Math.sin(performance.now() * 0.025) * 0.9;
+        this.floodLights.forEach(l => { l.intensity = flash; });
+        if (this.goalTimer === 0) this.setWeather(this.weatherMode);
+      }
+
+      // Fogos de artifício
+      for (let f = this.fireworks.length - 1; f >= 0; f--) {
+        const fw = this.fireworks[f];
+        fw.life -= 0.011;
+        const arr = fw.pts.geometry.attributes.position.array;
+        for (let i = 0; i < fw.vel.length / 3; i++) {
+          arr[i * 3] += fw.vel[i * 3];
+          arr[i * 3 + 1] += fw.vel[i * 3 + 1];
+          arr[i * 3 + 2] += fw.vel[i * 3 + 2];
+          fw.vel[i * 3 + 1] -= 0.008; // gravidade
+        }
+        fw.pts.geometry.attributes.position.needsUpdate = true;
+        fw.pts.material.opacity = Math.max(0, fw.life);
+        if (fw.life <= 0) {
+          this.scene.remove(fw.pts);
+          this.fireworks.splice(f, 1);
+        }
+      }
+
+      // Simulação de fluxo de evacuação pelos vomitórios
+      if (this.evacFlow) {
+        const ef = this.evacFlow;
+        ef.life -= 0.0045;
+        const arr = ef.pts.geometry.attributes.position.array;
+        for (let i = 0; i < ef.dirs.length / 3; i++) {
+          arr[i * 3] += ef.dirs[i * 3];
+          arr[i * 3 + 1] += ef.dirs[i * 3 + 1];
+          arr[i * 3 + 2] += ef.dirs[i * 3 + 2];
+        }
+        ef.pts.geometry.attributes.position.needsUpdate = true;
+        ef.pts.material.opacity = Math.max(0, ef.life);
+        if (ef.life <= 0) {
+          this.scene.remove(ef.pts);
+          this.evacFlow = null;
+        }
+      }
+
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     }

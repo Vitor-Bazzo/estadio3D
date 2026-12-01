@@ -17,10 +17,15 @@
         <h1>Arena Tech</h1>
         <p>Matchday Premium · Final do Campeonato · 13/12 · 16h00</p>
       </div>
+      <div class="live-score" id="liveScore" title="Placar ao vivo nos telões 3D">
+        <span class="dot-live"></span> ATC <strong id="scoreHome">0</strong> : <strong id="scoreAway">0</strong> VIS
+      </div>
     </div>
     <div class="top-actions">
-      <button id="btnXray" class="btn btn-ghost" aria-pressed="false"><i data-lucide="scan-line"></i> Raio-X de Engenharia</button>
-      <button id="btnReset" class="btn btn-ghost" title="Restaura a ocupação inicial"><i data-lucide="rotate-ccw"></i> Resetar estádio</button>
+      <button id="btnSound" class="btn btn-ghost" aria-pressed="false" title="Ativar som ambiente e efeitos"><i data-lucide="volume-x"></i> Som</button>
+      <button id="btnMyTickets" class="btn btn-ghost" title="Ver ingressos já comprados"><i data-lucide="qr-code"></i> Meus Ingressos <span id="purchasedBadge" class="badge">0</span></button>
+      <button id="btnXray" class="btn btn-ghost" aria-pressed="false"><i data-lucide="scan-line"></i> Raio-X</button>
+      <button id="btnReset" class="btn btn-ghost" title="Restaura a ocupação inicial"><i data-lucide="rotate-ccw"></i> Resetar</button>
     </div>
   </header>
 
@@ -50,22 +55,59 @@
           <div class="hud3d-bottom">
             <button class="btn btn-sm" data-cam="overview" title="Visão aérea geral"><i data-lucide="globe"></i> Aérea</button>
             <button class="btn btn-sm" data-cam="field" title="Nível do gramado"><i data-lucide="goal"></i> Gramado</button>
+            <button class="btn btn-sm" id="btnTour" aria-pressed="false" title="Voo cinematográfico pela arena"><i data-lucide="video"></i> Tour 3D</button>
             <button class="btn btn-sm" id="btnAutoRotate" aria-pressed="false" title="Girar automaticamente"><i data-lucide="refresh-cw"></i> Auto-giro</button>
-            <button class="btn btn-sm" id="btnLighting" aria-pressed="true" title="Alternar dia/noite"><i data-lucide="moon"></i> Noturno</button>
+            <button class="btn btn-sm" id="btnWeather" title="Alternar Noite / Pôr do Sol / Dia"><i data-lucide="moon"></i> Noite</button>
             <button class="btn btn-sm" id="btnRoof" aria-pressed="true" title="Mostrar/ocultar cobertura"><i data-lucide="umbrella"></i> Cobertura</button>
+            <button class="btn btn-sm btn-goal" id="btnGoal" title="Disparar comemoração de gol no estádio 3D"><i data-lucide="sparkles"></i> Simular Gol!</button>
           </div>
         </div>
         <svg id="stadiumSvg" class="hidden" viewBox="0 0 800 560" role="img" aria-label="Planta do estádio"></svg>
+
+        <div class="smart-finder">
+          <div class="sf-title"><i data-lucide="wand-2"></i> <strong>Compra Inteligente</strong> <span class="muted">Encontre assentos juntos</span></div>
+          <div class="sf-controls">
+            <label>Qtd:
+              <select id="sfQty" aria-label="Quantidade de assentos">
+                <option value="1">1 assento</option>
+                <option value="2" selected>2 juntos</option>
+                <option value="3">3 juntos</option>
+                <option value="4">4 juntos</option>
+                <option value="6">6 juntos</option>
+              </select>
+            </label>
+            <label>Critério:
+              <select id="sfPref" aria-label="Critério de busca">
+                <option value="best">Melhor Isóptica</option>
+                <option value="cheap">Menor Preço</option>
+                <option value="pcd">Acessível (PCD)</option>
+              </select>
+            </label>
+            <button id="btnSmartFind" class="btn btn-sm btn-accent" type="button"><i data-lucide="search"></i> Sugerir Melhores</button>
+          </div>
+        </div>
+
         <div id="sectorCards" class="sector-cards"></div>
       </div>
 
       <div id="seatView" class="view hidden">
-        <div class="legend">
-          <span><i class="dot available"></i>Disponível</span>
-          <span><i class="dot selected"></i>Selecionado</span>
-          <span><i class="dot occupied"></i>Ocupado</span>
-          <span><i class="dot pcd"></i>Acessível / PCD</span>
-          <span><i class="dot pillar"></i>Pilar (obstrução)</span>
+        <div class="seat-toolbar">
+          <div class="legend">
+            <span><i class="dot available"></i>Disponível</span>
+            <span><i class="dot selected"></i>Selecionado</span>
+            <span><i class="dot occupied"></i>Ocupado</span>
+            <span><i class="dot pcd"></i>Acessível / PCD</span>
+            <span><i class="dot pillar"></i>Pilar</span>
+          </div>
+          <div class="seat-filters">
+            <div class="filter-pills" id="seatFilters">
+              <button class="btn btn-sm active" data-filter="all" type="button">Todos</button>
+              <button class="btn btn-sm" data-filter="great" type="button">Visão Ótima</button>
+              <button class="btn btn-sm" data-filter="pcd" type="button">PCD</button>
+              <button class="btn btn-sm" data-filter="clear" type="button">Sem Obstrução</button>
+            </div>
+            <button class="btn btn-sm" id="btnHeatmap" aria-pressed="false" type="button" title="Colorir cadeiras pelo C-value de engenharia"><i data-lucide="flame"></i> Mapa de Calor</button>
+          </div>
         </div>
         <div class="field-strip" id="fieldStrip">CAMPO</div>
         <div id="seatGrid" class="seat-grid"></div>
@@ -83,8 +125,14 @@
         <span id="cartCount" class="badge">0</span>
       </div>
       <ul id="cartList" class="cart-list"></ul>
+      <div class="coupon-box">
+        <input id="couponInput" type="text" placeholder="Cupom (ex: ARENA10 ou VIP20)" aria-label="Cupom de desconto" />
+        <button id="btnCoupon" class="btn btn-sm" type="button">Aplicar</button>
+      </div>
+      <div id="couponStatus" class="coupon-status muted"></div>
       <div class="totals">
         <div><span>Subtotal</span><strong id="subtotal">R$ 0,00</strong></div>
+        <div id="discountRow" class="hidden" style="color:#4ade80"><span>Desconto (<span id="discountCode"></span>)</span><strong id="discountVal">- R$ 0,00</strong></div>
         <div><span>Taxa de conveniência (10%)</span><strong id="fee">R$ 0,00</strong></div>
         <div class="grand"><span>Total</span><strong id="total">R$ 0,00</strong></div>
       </div>
@@ -101,6 +149,7 @@
       <div id="ticketBody" class="ticket-body"></div>
       <div class="modal-actions">
         <button id="btnCancel" class="btn btn-ghost">Voltar</button>
+        <button id="btnDownloadTicket" class="btn btn-ghost" type="button"><i data-lucide="download"></i> Baixar SVG</button>
         <button id="btnConfirm" class="btn btn-primary"><i data-lucide="check"></i> Confirmar pagamento</button>
       </div>
     </div>
@@ -109,6 +158,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="stadiumData.js"></script>
+  <script src="audioEngine.js"></script>
   <script src="stadium3d.js"></script>
   <script src="app.js"></script>
 </body>

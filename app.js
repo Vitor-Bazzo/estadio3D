@@ -5,6 +5,7 @@
   'use strict';
   const { ENGINEERING: E, buildStadium, seatPrice, computeEvacuation } = window.StadiumData;
   const S3D = window.Stadium3D;
+  const Audio = window.AudioEngine;
   const STORAGE_KEY = 'arenaTech.v1';
   const $ = sel => document.querySelector(sel);
   const brl = v => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -16,7 +17,13 @@
     purchased: [],       // ids comprados (persistidos)
     current: null,       // id do setor aberto
     xray: false,
-    viewMode: '3d'       // '3d' | '2d'
+    viewMode: '3d',      // '3d' | '2d'
+    seatFilter: 'all',   // 'all' | 'great' | 'pcd' | 'clear'
+    heatmap: false,
+    coupon: null,        // { code, pct, vipOnly }
+    simLoadPct: null,    // null = real; ou 20..100 simulado
+    scoreHome: 0,
+    scoreAway: 0
   };
 
   function load() {
@@ -153,25 +160,42 @@
     if (state.viewMode === '3d' && S3D) S3D.focusPreset('overview');
   }
 
+  function seatMatchesFilter(s) {
+    if (state.seatFilter === 'great') return s.iso.rating === 'Ótima';
+    if (state.seatFilter === 'pcd') return s.pcd;
+    if (state.seatFilter === 'clear') return !s.iso.pillar && s.iso.rating !== 'Obstrução parcial';
+    return true;
+  }
+
+  function heatColor(cVal) {
+    const t = Math.max(0, Math.min(1, (cVal - 40) / 90)); // 40mm -> 0 (vermelho), 130mm -> 1 (verde)
+    return `hsl(${Math.round(t * 140)}, 82%, 48%)`;
+  }
+
   function renderSeats() {
     const sec = sectorById(state.current);
     if (!sec) return;
     const block = Math.ceil(sec.seatsPerRow / sec.vomitories.count);
     let html = '';
-    // fileira A (mais próxima do campo) no topo, logo abaixo da faixa do campo
     for (let r = 0; r < sec.rows; r++) {
       const rowSeats = sec.seats.filter(s => s.row === r);
       html += `<div class="seat-row"><span class="row-tag">${rowSeats[0].rowLabel}</span>`;
       rowSeats.forEach(s => {
         const cls = ['seat'];
-        if (s.status === 'occupied') cls.push('occupied');
-        else if (inCart(s.id)) cls.push('selected');
+        const occ = s.status === 'occupied';
+        const sel = inCart(s.id);
+        if (occ) cls.push('occupied');
+        else if (sel) cls.push('selected');
         if (s.pcd) cls.push('pcd');
         if (s.iso.pillar) cls.push('pillar');
         if (s.col > 0 && s.col % block === 0) cls.push('aisle');
-        const label = `Fileira ${s.rowLabel}, assento ${s.number}${s.pcd ? ', PCD' : ''}${s.status === 'occupied' ? ', ocupado' : ''}`;
-        html += `<button class="${cls.join(' ')}" data-id="${s.id}" aria-label="${label}" title="${label}"
-          ${s.status === 'occupied' ? 'disabled' : ''}>${s.pcd ? '♿' : s.number}</button>`;
+        if (!occ && !sel && !seatMatchesFilter(s)) cls.push('dimmed');
+
+        const style = state.heatmap && !occ && !sel
+          ? `style="background:${heatColor(s.iso.cValue)};color:#04121f"` : '';
+        const label = `Fileira ${s.rowLabel}, assento ${s.number}${s.pcd ? ', PCD' : ''} · C-value ${s.iso.cValue}mm (${s.iso.rating})${occ ? ', ocupado' : ''}`;
+        html += `<button class="${cls.join(' ')}" ${style} data-id="${s.id}" aria-label="${label}" title="${label}"
+          ${occ ? 'disabled' : ''}>${s.pcd ? '♿' : s.number}</button>`;
       });
       html += `<span class="row-tag">${rowSeats[0].rowLabel}</span></div>`;
     }
@@ -193,8 +217,13 @@
     const found = findSeat(id);
     if (!found || found.seat.status === 'occupied') return;
     const idx = state.cart.findIndex(c => c.seatId === id);
-    if (idx >= 0) state.cart.splice(idx, 1);
-    else state.cart.push({ seatId: id, sectorId: found.sector.id, type: found.seat.pcd ? 'pcd' : 'inteira' });
+    if (idx >= 0) {
+      state.cart.splice(idx, 1);
+      if (Audio) Audio.playClick(410);
+    } else {
+      state.cart.push({ seatId: id, sectorId: found.sector.id, type: found.seat.pcd ? 'pcd' : 'inteira' });
+      if (Audio) Audio.playClick(640);
+    }
     if (state.current) renderSeats();
     showIso(id);
     renderCart();
@@ -279,8 +308,42 @@
   }
   function totals() {
     const subtotal = state.cart.reduce((a, it) => a + unitPrice(it), 0);
-    const fee = subtotal * E.convenienceFee;
-    return { subtotal, fee, total: subtotal + fee };
+    let discount = 0;
+    if (state.coupon) {
+      if (state.coupon.vipOnly) {
+        const vipSum = state.cart.filter(it => it.sectorId === 'oeste').reduce((a, it) => a + unitPrice(it), 0);
+        discount = vipSum > 0 ? vipSum * state.coupon.pct : subtotal * 0.1;
+      } else {
+        discount = subtotal * state.coupon.pct;
+      }
+    }
+    const net = Math.max(0, subtotal - discount);
+    const fee = net * E.convenienceFee;
+    return { subtotal, discount, fee, total: net + fee };
+  }
+
+  function applyCoupon(raw) {
+    const code = (raw || '').trim().toUpperCase();
+    const status = $('#couponStatus');
+    const COUPONS = {
+      ARENA10: { code: 'ARENA10', pct: 0.10, vipOnly: false, msg: '✔ Cupom ARENA10 aplicado: 10% OFF!' },
+      VIP20:   { code: 'VIP20',   pct: 0.20, vipOnly: true,  msg: '✔ Cupom VIP20 aplicado: 20% OFF no Oeste VIP (10% nos demais)!' },
+      DEV50:   { code: 'DEV50',   pct: 0.15, vipOnly: false, msg: '✔ Cupom DEV50 aplicado: 15% OFF!' }
+    };
+    if (!code) {
+      state.coupon = null;
+      status.textContent = '';
+    } else if (COUPONS[code]) {
+      state.coupon = COUPONS[code];
+      status.style.color = '#4ade80';
+      status.textContent = COUPONS[code].msg;
+      if (Audio) Audio.playClick(760);
+    } else {
+      state.coupon = null;
+      status.style.color = '#f87171';
+      status.textContent = 'Cupom inválido. Tente ARENA10 ou VIP20.';
+    }
+    renderCart();
   }
 
   function renderCart() {
@@ -307,9 +370,18 @@
     }
     const t = totals();
     $('#subtotal').textContent = brl(t.subtotal);
+    const dRow = $('#discountRow');
+    if (t.discount > 0 && state.coupon) {
+      dRow.classList.remove('hidden');
+      $('#discountCode').textContent = state.coupon.code;
+      $('#discountVal').textContent = '- ' + brl(t.discount);
+    } else {
+      dRow.classList.add('hidden');
+    }
     $('#fee').textContent = brl(t.fee);
     $('#total').textContent = brl(t.total);
     $('#btnCheckout').disabled = !state.cart.length;
+    $('#purchasedBadge').textContent = state.purchased.length;
     icons();
   }
 
@@ -324,6 +396,56 @@
     if (it) { it.type = sel.value; renderCart(); }
   }
 
+  /* ---------------- Compra Inteligente ---------------- */
+  function smartFind() {
+    const qty = parseInt($('#sfQty').value, 10) || 2;
+    const pref = $('#sfPref').value;
+    let bestGroup = null;
+
+    state.stadium.forEach(sec => {
+      for (let r = 0; r < sec.rows; r++) {
+        const rowSeats = sec.seats.filter(s => s.row === r);
+        for (let i = 0; i <= rowSeats.length - qty; i++) {
+          const slice = rowSeats.slice(i, i + qty);
+          if (slice.some(s => s.status === 'occupied' || inCart(s.id))) continue;
+          if (pref === 'pcd' && !slice.some(s => s.pcd)) continue;
+
+          const avgC = slice.reduce((a, s) => a + s.iso.cValue, 0) / qty;
+          const hasPillar = slice.some(s => s.iso.pillar);
+          const price = slice.reduce((a, s) => a + seatPrice(sec, s), 0);
+
+          let score = 0;
+          if (pref === 'best') score = avgC - (hasPillar ? 200 : 0) + (slice[0].iso.rating === 'Ótima' ? 50 : 0);
+          else if (pref === 'cheap') score = -price + avgC * 0.1;
+          else score = (slice.filter(s => s.pcd).length * 500) + avgC;
+
+          if (!bestGroup || score > bestGroup.score) {
+            bestGroup = { sector: sec, seats: slice, score, price };
+          }
+        }
+      }
+    });
+
+    if (!bestGroup) {
+      toast(`Não há ${qty} assentos juntos disponíveis para esse critério.`);
+      return;
+    }
+
+    bestGroup.seats.forEach(s => {
+      state.cart.push({ seatId: s.id, sectorId: bestGroup.sector.id, type: s.pcd ? 'pcd' : 'inteira' });
+    });
+    if (Audio) Audio.playClick(780);
+    renderCart();
+    renderXray();
+    if (S3D && S3D.ready) {
+      S3D.syncState(state.stadium, state.cart, E);
+      if (state.viewMode === '3d') S3D.focusPreset('seat', bestGroup.seats[0].id);
+    }
+    if (state.viewMode === '2d') openSector(bestGroup.sector.id);
+    const labels = bestGroup.seats.map(s => s.label).join(', ');
+    toast(`✨ Sugestão adicionada (${bestGroup.sector.short}): ${labels}`);
+  }
+
   /* ---------------- Raio-X ---------------- */
   function renderXray() {
     const panel = $('#xrayPanel');
@@ -331,12 +453,15 @@
     $('#btnXray').setAttribute('aria-pressed', String(state.xray));
     if (!state.xray) { panel.classList.add('hidden'); return; }
     panel.classList.remove('hidden');
+
+    const sim = state.simLoadPct;
     const rows = state.stadium.map(sec => {
-      const occ = occupiedCount(sec);
+      const realOcc = occupiedCount(sec);
+      const occ = sim !== null ? Math.round(sec.capacity * (sim / 100)) : realOcc;
       const pending = state.cart.filter(c => c.sectorId === sec.id).length;
       const pct = occ / sec.capacity;
       const ev = computeEvacuation(sec, occ);
-      const evPend = computeEvacuation(sec, occ + pending);
+      const evPend = computeEvacuation(sec, Math.min(sec.capacity, occ + pending));
       const alert = pct >= E.densityAlert;
       const evClass = ev.total > E.targetEvacuation ? 'warn' : ev.total > E.targetEvacuation * 0.75 ? 'amber' : 'ok';
       return `<tr class="${alert ? 'alert' : ''} ${sec.id === state.current ? 'current' : ''}">
@@ -346,15 +471,24 @@
         <td><strong>${(pct * 100).toFixed(1)}%</strong></td>
         <td>${sec.vomitories.count} × ${sec.vomitories.width.toFixed(1)} m = ${ev.totalWidth} m</td>
         <td><span class="badge ${evClass}">${ev.total.toFixed(2)} min</span>
-          ${pending ? `<div class="muted" style="font-size:11px;margin-top:3px">c/ carrinho: ${evPend.total.toFixed(2)} min</div>` : ''}</td>
+          ${pending && sim === null ? `<div class="muted" style="font-size:11px;margin-top:3px">c/ carrinho: ${evPend.total.toFixed(2)} min</div>` : ''}</td>
         <td>${alert ? '<span class="badge warn">⚠ Alta densidade</span>' : '<span class="badge ok">Normal</span>'}</td>
       </tr>`;
     }).join('');
     const totalCap = state.stadium.reduce((a, s) => a + s.capacity, 0);
-    const totalOcc = state.stadium.reduce((a, s) => a + occupiedCount(s), 0);
+    const totalOcc = sim !== null ? Math.round(totalCap * (sim / 100)) : state.stadium.reduce((a, s) => a + occupiedCount(s), 0);
     panel.innerHTML = `
-      <h3><i data-lucide="scan-line"></i> Raio-X Estrutural e Fluxo</h3>
+      <h3><i data-lucide="scan-line"></i> Raio-X Estrutural e Fluxo ${sim !== null ? '<span class="badge amber">Modo Simulação</span>' : ''}</h3>
       <p class="muted">Lotação total: <strong style="color:var(--text)">${totalOcc} / ${totalCap}</strong> (${(totalOcc / totalCap * 100).toFixed(1)}%)</p>
+      <div class="xray-controls">
+        <div class="xray-slider">
+          <label for="xraySimSlider"><strong>Simular lotação:</strong></label>
+          <input id="xraySimSlider" type="range" min="20" max="100" value="${sim !== null ? sim : Math.round((totalOcc / totalCap) * 100)}" />
+          <span>${sim !== null ? sim + '% (simulado)' : 'Real'}</span>
+          ${sim !== null ? '<button id="btnXrayReal" class="btn btn-sm" type="button">Voltar ao Real</button>' : ''}
+        </div>
+        <button id="btnSimEvac" class="btn btn-sm btn-accent" type="button"><i data-lucide="users"></i> Simular Evacuação 3D</button>
+      </div>
       <table class="xray-table">
         <thead><tr><th>Setor</th><th>Ocupação</th><th>%</th><th>Vomitórios (largura útil)</th><th>Evacuação</th><th>Status</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -362,6 +496,20 @@
       <p class="xray-note">Tempo de evacuação = N / (L × ${E.flowRateStairs} pess/m/min) + tempo de percurso (${E.walkingSpeed} m/min),
         onde N = torcedores alocados e L = largura total dos vomitórios/escadas. Referência de escoamento: ${E.targetEvacuation} min.
         Alerta de alta densidade a partir de ${E.densityAlert * 100}% da capacidade.</p>`;
+
+    $('#xraySimSlider').addEventListener('input', e => {
+      state.simLoadPct = parseInt(e.target.value, 10);
+      renderXray();
+    });
+    const realBtn = $('#btnXrayReal');
+    if (realBtn) realBtn.addEventListener('click', () => { state.simLoadPct = null; renderXray(); });
+    $('#btnSimEvac').addEventListener('click', () => {
+      if (!S3D || !S3D.ready) { toast('Modo 3D indisponível.'); return; }
+      if (state.current) backToOverview();
+      setViewMode('3d');
+      S3D.triggerEvacuation();
+      toast('Simulando fluxo de evacuação pelos vomitórios em 3D...');
+    });
     icons();
   }
 
@@ -379,36 +527,81 @@
     return `<svg class="qr" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" aria-label="QR Code simulado"><g fill="#0b1120">${fp(0, 0)}${fp(n - 7, 0)}${fp(0, n - 7)}${cells.join('')}</g></svg>`;
   }
 
-  function openCheckout() {
-    if (!state.cart.length) return;
-    const order = 'AT-' + Date.now().toString(36).toUpperCase();
+  function renderTickets(items, orderId, readOnly) {
     const typeLabel = { inteira: 'Inteira', meia: 'Meia-entrada', pcd: 'PCD' };
-    const tickets = state.cart.map((it, i) => {
-      const { sector, seat } = findSeat(it.seatId);
+    return items.map((it, i) => {
+      const { sector, seat } = findSeat(it.seatId || it);
+      const t = it.type || (seat.pcd ? 'pcd' : 'inteira');
+      const val = it.seatId ? unitPrice(it) : seatPrice(sector, seat);
       return `<div class="ticket" style="--c:${sector.color}">
         <div>
           <h4>${sector.name}</h4>
           <dl>
             <div><dt>Fileira</dt><dd>${seat.rowLabel}</dd></div>
             <div><dt>Assento</dt><dd>${seat.number}</dd></div>
-            <div><dt>Tipo</dt><dd>${typeLabel[it.type]}</dd></div>
+            <div><dt>Tipo</dt><dd>${typeLabel[t]}</dd></div>
             <div><dt>Portão recomendado</dt><dd>${sector.gate}</dd></div>
             <div><dt>Visibilidade</dt><dd>${seat.iso.rating}</dd></div>
-            <div><dt>Valor</dt><dd>${brl(unitPrice(it))}</dd></div>
+            <div><dt>Valor</dt><dd>${readOnly ? 'Emitido' : brl(val)}</dd></div>
             <div><dt>Distância ao centro</dt><dd>${seat.iso.distCenter} m</dd></div>
-            <div><dt>Pedido</dt><dd>${order}-${i + 1}</dd></div>
+            <div><dt>Pedido</dt><dd>${orderId}-${i + 1}</dd></div>
             <div><dt>Abertura portões</dt><dd>14h00</dd></div>
           </dl>
         </div>
-        ${qrSvg(order + it.seatId)}
+        ${qrSvg(orderId + seat.id)}
       </div>`;
     }).join('');
+  }
+
+  function openCheckout() {
+    if (!state.cart.length) return;
+    const order = 'AT-' + Date.now().toString(36).toUpperCase();
     const t = totals();
-    $('#ticketBody').innerHTML = tickets +
-      `<div class="ticket-summary"><span>Subtotal ${brl(t.subtotal)} + taxa ${brl(t.fee)}</span><strong>Total ${brl(t.total)}</strong></div>`;
+    $('#modalTitle').textContent = 'Ingresso Digital · Confirmar Compra';
+    $('#btnConfirm').classList.remove('hidden');
+    $('#ticketBody').innerHTML = renderTickets(state.cart, order, false) +
+      `<div class="ticket-summary"><span>Subtotal ${brl(t.subtotal)}${t.discount > 0 ? ` − desc. ${brl(t.discount)}` : ''} + taxa ${brl(t.fee)}</span><strong>Total ${brl(t.total)}</strong></div>`;
     $('#modal').classList.remove('hidden');
     $('#btnConfirm').focus();
   }
+
+  function openMyTickets() {
+    if (!state.purchased.length) { toast('Você ainda não possui ingressos comprados.'); return; }
+    $('#modalTitle').textContent = `Meus Ingressos (${state.purchased.length})`;
+    $('#btnConfirm').classList.add('hidden');
+    $('#ticketBody').innerHTML = renderTickets(state.purchased, 'AT-EMITIDO', true);
+    $('#modal').classList.remove('hidden');
+  }
+
+  function downloadTicketsSvg() {
+    const cards = [...document.querySelectorAll('#ticketBody .ticket')];
+    if (!cards.length) return;
+    const h = cards.length * 165 + 40;
+    const rows = cards.map((card, i) => {
+      const title = card.querySelector('h4')?.textContent || '';
+      const dds = [...card.querySelectorAll('dd')].map(d => d.textContent);
+      const qr = card.querySelector('svg.qr')?.innerHTML || '';
+      const y = 20 + i * 165;
+      return `<g transform="translate(20,${y})">
+        <rect width="680" height="145" rx="14" fill="#0f172a" stroke="#22d3ee" stroke-width="2"/>
+        <text x="20" y="34" fill="#22d3ee" font-family="sans-serif" font-size="18" font-weight="bold">${title}</text>
+        <text x="20" y="64" fill="#e2e8f0" font-family="sans-serif" font-size="14">Fileira ${dds[0]} · Assento ${dds[1]} · ${dds[2]}</text>
+        <text x="20" y="90" fill="#94a3b8" font-family="sans-serif" font-size="12">Portão: ${dds[3]}</text>
+        <text x="20" y="116" fill="#f59e0b" font-family="sans-serif" font-size="12">Pedido: ${dds[7]} · Visibilidade: ${dds[4]} (${dds[6]})</text>
+        <rect x="540" y="12" width="120" height="120" rx="8" fill="#ffffff"/>
+        <g transform="translate(546,18) scale(5.14)">${qr}</g>
+      </g>`;
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${h}" viewBox="0 0 720 ${h}"><rect width="720" height="${h}" fill="#050914"/>${rows}</svg>`;
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ingressos-arena-tech.svg';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('Ingresso(s) baixado(s) em SVG!');
+  }
+
   function closeModal() { $('#modal').classList.add('hidden'); }
 
   function confirmPurchase() {
@@ -418,9 +611,13 @@
       if (f) { f.seat.status = 'occupied'; state.purchased.push(it.seatId); }
     });
     state.cart = [];
+    state.coupon = null;
+    if ($('#couponInput')) $('#couponInput').value = '';
+    if ($('#couponStatus')) $('#couponStatus').textContent = '';
     save();
     closeModal();
     refreshAll();
+    if (Audio) Audio.playSuccess();
     toast(`✔ Compra confirmada! ${n} ingresso(s) emitido(s). Assentos marcados como ocupados.`);
   }
 
@@ -464,7 +661,8 @@
             <span class="muted">Clique para abrir mapa de assentos</span>`;
         },
         onSeatHover: () => { if (S3D && S3D.ready) S3D.syncState(state.stadium, state.cart, E); },
-        onHoverClear: () => { if (S3D && S3D.ready) S3D.syncState(state.stadium, state.cart, E); }
+        onHoverClear: () => { if (S3D && S3D.ready) S3D.syncState(state.stadium, state.cart, E); },
+        onTourStop: () => { $('#btnTour').setAttribute('aria-pressed', 'false'); }
       }
     });
     setViewMode(ok ? '3d' : '2d');
@@ -481,26 +679,79 @@
     $('#btnMode3d').addEventListener('click', () => setViewMode('3d'));
     $('#btnMode2d').addEventListener('click', () => setViewMode('2d'));
     document.querySelectorAll('[data-cam]').forEach(b => b.addEventListener('click', () => S3D && S3D.focusPreset(b.dataset.cam)));
+
+    $('#btnTour').addEventListener('click', e => {
+      if (!S3D || !S3D.ready) return;
+      const next = !S3D.tourActive;
+      e.currentTarget.setAttribute('aria-pressed', String(next));
+      S3D.setTour(next, () => { $('#btnTour').setAttribute('aria-pressed', 'false'); });
+    });
+
     $('#btnAutoRotate').addEventListener('click', e => {
       if (!S3D) return;
       const next = !S3D.autoRotate;
       S3D.setAutoRotate(next);
       e.currentTarget.setAttribute('aria-pressed', String(next));
     });
-    $('#btnLighting').addEventListener('click', e => {
+
+    const weatherModes = [
+      { id: 'night', label: 'Noite', icon: 'moon' },
+      { id: 'sunset', label: 'Pôr do Sol', icon: 'sunset' },
+      { id: 'day', label: 'Dia', icon: 'sun' }
+    ];
+    let wIdx = 0;
+    $('#btnWeather').addEventListener('click', e => {
       if (!S3D) return;
-      const next = !S3D.nightMode;
-      S3D.setNightMode(next);
-      e.currentTarget.setAttribute('aria-pressed', String(next));
-      e.currentTarget.innerHTML = next ? '<i data-lucide="moon"></i> Noturno' : '<i data-lucide="sun"></i> Dia';
+      wIdx = (wIdx + 1) % weatherModes.length;
+      const w = weatherModes[wIdx];
+      S3D.setWeather(w.id);
+      e.currentTarget.innerHTML = `<i data-lucide="${w.icon}"></i> ${w.label}`;
       icons();
     });
+
     $('#btnRoof').addEventListener('click', e => {
       if (!S3D) return;
       const next = !S3D.showRoof;
       S3D.setRoofVisible(next);
       e.currentTarget.setAttribute('aria-pressed', String(next));
     });
+
+    $('#btnGoal').addEventListener('click', () => {
+      state.scoreHome++;
+      $('#scoreHome').textContent = state.scoreHome;
+      if (Audio) Audio.playGoal();
+      if (S3D && S3D.ready) S3D.triggerGoal(state.scoreHome, state.scoreAway);
+      toast(`⚽ GOOOOOL da Arena Tech! Placar: ATC ${state.scoreHome} × ${state.scoreAway} VIS`);
+    });
+
+    $('#btnSound').addEventListener('click', e => {
+      if (!Audio) return;
+      const on = Audio.toggle();
+      e.currentTarget.setAttribute('aria-pressed', String(on));
+      e.currentTarget.innerHTML = on ? '<i data-lucide="volume-2"></i> Som' : '<i data-lucide="volume-x"></i> Som';
+      icons();
+    });
+
+    $('#btnMyTickets').addEventListener('click', openMyTickets);
+    $('#btnDownloadTicket').addEventListener('click', downloadTicketsSvg);
+    $('#btnSmartFind').addEventListener('click', smartFind);
+    $('#btnCoupon').addEventListener('click', () => applyCoupon($('#couponInput').value));
+    $('#couponInput').addEventListener('keydown', e => { if (e.key === 'Enter') applyCoupon(e.target.value); });
+
+    $('#seatFilters').addEventListener('click', e => {
+      const b = e.target.closest('[data-filter]');
+      if (!b) return;
+      state.seatFilter = b.dataset.filter;
+      $('#seatFilters').querySelectorAll('.btn').forEach(x => x.classList.toggle('active', x === b));
+      renderSeats();
+    });
+
+    $('#btnHeatmap').addEventListener('click', e => {
+      state.heatmap = !state.heatmap;
+      e.currentTarget.setAttribute('aria-pressed', String(state.heatmap));
+      renderSeats();
+    });
+
     $('#btnXray').addEventListener('click', () => {
       state.xray = !state.xray;
       renderXray();
@@ -509,9 +760,11 @@
     });
     $('#btnReset').addEventListener('click', () => {
       if (!confirm('Restaurar a ocupação inicial do estádio e limpar o carrinho?')) return;
-      state.purchased = []; state.cart = []; save(); load();
+      state.purchased = []; state.cart = []; state.coupon = null; state.simLoadPct = null;
+      if ($('#couponInput')) $('#couponInput').value = '';
+      if ($('#couponStatus')) $('#couponStatus').textContent = '';
+      save(); load();
       if (S3D && S3D.ready) {
-        // atualiza referências dos assentos no motor 3D
         S3D.seatRecords.forEach(r => { const f = findSeat(r.seat.id); if (f) r.seat = f.seat; });
       }
       refreshAll();

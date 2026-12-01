@@ -226,3 +226,59 @@ body.xray-on #stadiumSvg .sector-shape { fill-opacity: .35; stroke: var(--availa
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60;
   background: #052e16; border: 1px solid var(--ok); color: #bbf7d0; padding: 12px 18px; border-radius: 12px; font-weight: 600;
 }
+
+/* ---------- Melhorias: Placar, Compra Inteligente, Filtros, Cupom, Raio-X ---------- */
+.live-score {
+  display: inline-flex; align-items: center; gap: 8px; margin-left: 14px;
+  padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 700;
+  background: rgba(15, 23, 42, .85); border: 1px solid rgba(34, 211, 238, .35);
+}
+.dot-live { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; animation: pulse 1.1s infinite; }
+@media (max-width: 1120px) { .live-score { display: none; } }
+
+.btn-goal {
+  background: linear-gradient(135deg, rgba(245, 158, 11, .28), rgba(234, 88, 12, .28));
+  border-color: rgba(245, 158, 11, .65); color: #fde68a;
+}
+.btn-goal:hover { background: linear-gradient(135deg, rgba(245, 158, 11, .45), rgba(234, 88, 12, .45)); }
+.btn-accent { background: rgba(34, 211, 238, .18); border-color: rgba(34, 211, 238, .45); color: #a5f3fc; }
+.btn-accent:hover { background: rgba(34, 211, 238, .3); }
+
+.smart-finder {
+  margin-top: 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border);
+  background: rgba(15, 23, 42, .55); display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; flex-wrap: wrap;
+}
+.sf-title { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--available); }
+.sf-title strong { color: var(--text); }
+.sf-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.sf-controls select {
+  background: var(--bg2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 12px; margin-left: 4px;
+}
+
+.seat-toolbar {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  flex-wrap: wrap; margin-bottom: 12px;
+}
+.seat-toolbar .legend { margin-bottom: 0; }
+.seat-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filter-pills { display: inline-flex; gap: 4px; background: rgba(2, 6, 23, .45); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+.filter-pills .btn { border: none; }
+.seat.dimmed { opacity: .18; transform: scale(.88); }
+
+.coupon-box { display: flex; gap: 6px; margin-bottom: 6px; }
+.coupon-box input {
+  flex: 1; background: rgba(2, 6, 23, .5); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 12px; text-transform: uppercase;
+}
+.coupon-box input:focus { outline: 1px solid var(--available); border-color: var(--available); }
+.coupon-status { font-size: 11px; min-height: 16px; margin-bottom: 8px; }
+
+.xray-controls {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: rgba(15, 23, 42, .65);
+  border: 1px solid var(--border);
+}
+.xray-slider { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.xray-slider input[type="range"] { accent-color: var(--available); width: 150px; cursor: pointer; }
